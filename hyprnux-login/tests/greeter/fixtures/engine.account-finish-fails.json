@@ -1,0 +1,7 @@
+{
+  "status": [
+    { "ok": true, "phase": "fresh", "user": null, "applied": [ "language", "keyboard", "timezone", "hostname" ] },
+    { "ok": true, "phase": "account-ready", "user": "user", "applied": [] }
+  ],
+  "finish": { "ok": false, "error": "internal" }
+}

@@ -1,0 +1,57 @@
+# hyprnux-firstboot.service: the engine, root, serving the greeter.
+#
+# Started by hyprnux-firstboot.socket on the first connection, with that
+# socket as its standard input (the engine refuses any other). It runs the
+# state machine behind the wizard: it checks the gate before every change and
+# ends itself after the `finish` request.
+#
+# No Requires=, Wants=, BindsTo= or PartOf= between this service and the
+# socket, in either direction, and no [Install] section (the socket starts
+# the service). When the service ends after `finish`, the engine has stopped
+# the socket itself: the socket is stopped by the engine, and a link between
+# the two units would have systemd restart it.
+
+[Unit]
+Description=Hyprnux first-boot engine
+# A burst of failures ends the restarts. The greeter then finds the engine
+# silent and gives up, which is the console assistant's way in
+# (docs/first-boot-wizard.md, "Fallback").
+StartLimitIntervalSec=30
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/hyprnux-firstboot/hyprnux-firstboot serve
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+# Root only; the arming step makes the same folder.
+StateDirectory=hyprnux-firstboot
+StateDirectoryMode=0700
+Restart=on-failure
+RestartSec=1
+TimeoutStopSec=5
+# No core dump of a process that holds a password.
+LimitCORE=0
+# Hardening. This service makes the account (so /home is writable and not
+# protected), sets the keyboard, rebuilds the initramfs and changes the disk
+# passphrase, so there is no ProtectSystem=; and three things the arming step
+# has are left out because the programs run here need them:
+#   - ProtectKernelModules=: it hides /usr/lib/modules, which dracut reads to
+#     build the initramfs;
+#   - RestrictSUIDSGID=: its seccomp filter refuses openat2() outright and
+#     any chmod with a set-id bit, and dracut copies set-id binaries (mount)
+#     into the initramfs;
+#   - ProtectHome=: useradd creates the home folder.
+# PrivateTmp= is there for dracut and lsinitrd, which write temporary files.
+# CapabilityBoundingSet= is left unset on purpose: useradd, cryptsetup, dracut
+# and localectl need many capabilities, and a list is not worth the risk of a
+# first boot that cannot finish. A tighter set is for the VM bench to find.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+UMask=0077

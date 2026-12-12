@@ -1,0 +1,16 @@
+# hyprnux-firstboot-handover.service: gives the screen back to the login screen.
+#
+# Started by the console assistant's OnSuccess=, once it has ended well: the
+# machine is set up (or already was), and the login screen takes tty1.
+
+[Unit]
+Description=Hyprnux first-boot handover to the login screen
+
+[Service]
+Type=oneshot
+# After the console assistant finished, the login screen takes the screen; the
+# greeter's start limit may have been used up by the failures that brought the
+# console here, so it is cleared first and greetd starts without waiting for
+# its own start to end.
+ExecStart=/usr/bin/systemctl reset-failed greetd.service
+ExecStart=/usr/bin/systemctl --no-block start greetd.service

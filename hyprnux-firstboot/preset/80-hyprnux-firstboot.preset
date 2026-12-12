@@ -1,0 +1,9 @@
+# hyprnux-firstboot: only applied by the installer (pacman never applies
+# presets), as for hyprnux-login. The arming step runs every boot until the
+# first boot is done; the socket starts when the step has armed the machine.
+enable hyprnux-firstboot-arm.service
+enable hyprnux-firstboot.socket
+enable hyprnux-initramfs.path
+enable hyprnux-initramfs-resume.service
+# The resume offset of the hibernation file, brought in step at every boot.
+enable hyprnux-resume-offset.service

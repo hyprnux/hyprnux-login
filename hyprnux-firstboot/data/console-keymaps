@@ -1,0 +1,126 @@
+# The console keymap (/etc/vconsole.conf KEYMAP) of each X11 keyboard, by layout and variant.
+#
+# One source of the pairs: the installer reads this file from the installed package
+# (/usr/share/hyprnux-firstboot/console-keymaps) and the first-boot engine compiles it in
+# (src/console_keymap.rs). Nothing is measured at run time: the rule below is how the rows were
+# made, and tests/console_keymaps_measure.py repeats the measure.
+#
+# Row:    <x11 layout> <variant, or - for the layout alone> <console keymap> <positions>
+#         positions: how many of the 96 (the 48 keys of the main block, each at its plain and its shift
+#         level) type another character than the X11 layout does, as measured when the row was made
+#         (- when not measured).
+# Lookup: the row of the layout and the variant, else the row of the layout alone, else none. A layout
+#         with no row keeps what systemd's kbd-model-map gives it: the installer falls back to that
+#         table, the engine leaves localed's conversion as it is.
+#
+# Why not systemd's table alone: its keymaps for de and fr are the legacy 7-bit ones (de types \ @ [ ]
+# on the ss ue oe ae keys, fr types { } / @ | on the e-acute e-grave c-cedilla a-grave u-grave keys),
+# its cz-lat2 differs from X11's cz on 42 positions, and it has no row for BEPO, colemak or neo: the text
+# console, and the disk phrase prompt that reads it, then type other characters than the keyboard
+# the phrase was chosen on.
+#
+# Rule of choice (xkeyboard-config through libxkbcommon against kbd's keymaps through loadkeys -u):
+#   a layout alone  among systemd's own rows for the layout (the login screen maps a console keymap
+#                   back to a layout through that table while no X11 keyboard is written), the
+#                   keymap that types another character on the fewest positions of the plain and shift
+#                   levels, then on the fewest AltGr keys where X11 types an ASCII character, then
+#                   on the fewest dead keys, then on the fewest other AltGr keys; a tie keeps the
+#                   first of systemd's rows. A layout with no keymap kbd ships gets us, as the
+#                   installer already does for a keymap the system lacks.
+#   a variant       a row only when its keymap does better than the layout's by the same measure and
+#                   is systemd's own keymap for that variant (or one of its family: fr_CH ->
+#                   fr_CH-latin1), or a keymap kbd names for it (dvorak, colemak, neo, bepo, us) that
+#                   types another character on at least 4 positions fewer.
+#   other scripts   ru ua bg by gr il ge kz mk rs tj: their console keymaps type Latin letters on the
+#                   plain levels and the native ones through AltGr, so the measure says nothing:
+#                   systemd's keymap is kept, and a variant has a row only where systemd's table
+#                   names that variant.
+#
+ara    -                      us                     -
+be     -                      be-latin1              0
+bg     -                      bg_bds-utf8            -
+bg     phonetic               bg_pho-utf8            -
+br     -                      br-abnt2               0
+br     dvorak                 dvorak                 8
+by     -                      by                     -
+ca     -                      cf                     0
+ch     -                      sg-latin1              0
+ch     fr                     fr_CH-latin1           0
+cz     -                      cz-us-qwertz           4
+de     -                      de-latin1-nodeadkeys   0
+de     dvorak                 dvorak-de              0
+de     neo                    neo                    16
+de     us                     us                     0
+dk     -                      dk-latin1              0
+dk     dvorak                 dvorak-no              1
+ee     -                      et                     1
+ee     dvorak                 dvorak                 0
+ee     us                     us                     0
+es     -                      es                     0
+es     dvorak                 dvorak-es              0
+fi     -                      fi                     0
+fr     -                      fr-pc                  1
+fr     bepo                   fr-bepo                0
+fr     bepo_afnor             fr-bepo                1
+fr     bepo_latin9            fr-bepo-latin9         0
+fr     dvorak                 dvorak-fr              21
+fr     latin9                 fr-latin9              0
+fr     us                     us                     0
+gb     -                      uk                     0
+gb     colemak                colemak                8
+gb     dvorak                 dvorak-uk              0
+gb     dvorakukp              dvorak-ukp             0
+ge     -                      ge                     -
+gr     -                      gr                     -
+hr     -                      croat                  2
+hr     us                     us                     0
+hu     -                      hu                     0
+hu     qwerty                 hu101                  2
+ie     -                      ie                     0
+il     -                      il                     -
+is     -                      is-latin1              0
+is     dvorak                 dvorak                 0
+it     -                      it                     0
+it     us                     us                     0
+jp     -                      jp106                  0
+jp     dvorak                 dvorak                 18
+kh     -                      us                     -
+kr     -                      us                     0
+kz     -                      kazakh                 -
+latam  -                      la-latin1              0
+latam  colemak                colemak                26
+latam  dvorak                 dvorak-la              1
+lt     -                      lt.baltic              20
+lt     us                     us                     2
+lv     -                      lv                     1
+lv     tilde                  lv-tilde               0
+mk     -                      mk-utf                 -
+nl     -                      nl                     0
+nl     us                     us                     2
+no     -                      no                     2
+no     colemak                colemak                26
+no     dvorak                 dvorak-no              1
+pl     -                      pl2                    0
+pl     dvorak                 dvorak                 0
+pt     -                      pt-latin1              0
+ro     -                      ro                     2
+rs     -                      sr-cy                  -
+rs     latin                  sr-latin               -
+ru     -                      ru                     -
+se     -                      sv-latin1              2
+se     colemak                colemak                25
+se     dvorak                 dvorak-sv-a1           2
+se     us                     us                     0
+si     -                      slovene                0
+sk     -                      sk-qwertz              39
+sk     qwerty                 sk-qwerty              39
+tj     -                      tj_alt-UTF8            -
+tr     -                      trq                    0
+ua     -                      ua-utf                 -
+us     -                      us                     0
+us     colemak                colemak                0
+us     dvorak                 dvorak                 0
+us     dvorak-alt-intl        dvorak                 0
+us     dvorak-l               dvorak-l               2
+us     dvorak-r               dvorak-r               2
+us     intl                   us-acentos             2

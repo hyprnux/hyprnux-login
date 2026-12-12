@@ -1,0 +1,16 @@
+#%PAM-1.0
+# other, the vendor fallback in /usr/lib/pam.d: refuses everything and logs
+# it, like Arch's /etc/pam.d/other (pambase), which still comes first and is
+# never touched. A program that starts PAM with /usr/lib/pam.d as its only
+# config directory (pam_start_confdir: the lock screen's stacks) sees no
+# /etc/pam.d, so it reads this file: libpam loads `other` at every start, and
+# without it writes "no default config other" to syslog each time, from a
+# forked child too. An unknown service is refused.
+auth      required   pam_deny.so
+auth      required   pam_warn.so
+account   required   pam_deny.so
+account   required   pam_warn.so
+password  required   pam_deny.so
+password  required   pam_warn.so
+session   required   pam_deny.so
+session   required   pam_warn.so

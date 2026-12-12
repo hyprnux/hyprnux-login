@@ -1,0 +1,98 @@
+#%PAM-1.0
+# hyprnux-login: PAM service for a real login. Written out in full: Arch's
+# system-auth brings nullok, and system-local-login may put fingerprint
+# before the password. See docs/hyprnux-login.md, "Security" (PAM), and
+# "Signing in with a finger".
+# A face, then a finger, then a security key with its PIN, come before the
+# password, each only for the accounts in its list (/run/hyprnux-login/
+# face-users, finger-users and key-users, root's, written by render-config
+# from login.json: off by default, per account); an account not in a list,
+# or a missing or unsafe list (onerr=fail), skips that factor. A factor that
+# fails, or whose module is missing (the dash, which still counts in a jump),
+# leaves the password to decide and writes nothing in the password's failure
+# count. A success jumps to the optional pam_permit line by hand, never with
+# sufficient: pam_env, authsucc and the keyring lines still run. No factor
+# sets PAM_AUTHTOK, so the keyring gets nothing from them and stays locked.
+# No nouserok on pam_u2f: an account without a key file must fail,
+# never pass; conf= keeps /etc/security/pam_u2f.conf out. pam_unix has no
+# try_first_pass: nothing a factor left behind is ever tried as a password.
+# The finger has more lines: the greeter's skip flag
+# (/run/hyprnux-login/greeter/finger-skip, written before each
+# create_session) jumps over them when it lists the account: the user chose
+# the password, the flag can only take the finger away. pam_fprintd waits
+# once, 10 s at most (max-tries=1 timeout=10): a refused finger or none
+# before the delay goes on to the key and the password in the same
+# conversation, and only a wrong password is counted by the password's
+# authfail. A "Password:" left unanswered (the greeter cancels it to listen
+# again, on Escape or for another account) ends the stack at once, before
+# authfail: it is not a try. pam_unix gives PAM_AUTHTOK_ERR for a
+# conversation that fails or brings no password (pam 1.7.3,
+# tests/test_pam_login_finger.sh); conv_err=die also covers a PAM_CONV_ERR
+# passed through as is.
+# The face and the finger each keep their own count of refusals: a second
+# pam_faillock per factor, with its own folder
+# (/var/lib/hyprnux-login/face-faillock and finger-faillock, root's, made by
+# tmpfiles.d, kept across reboots), its settings on its lines
+# (conf=/dev/null keeps /etc/security/faillock.conf out) and silent (none of
+# its words reach the greeter). Only a refusal counts, never a delay, a cancel or a missing
+# module. pam_gaze (hyprnux-gaze bb56b3c, local, as root) gives PAM_AUTH_ERR
+# for a face not recognised; PAM_AUTHINFO_UNAVAIL for no face, too dark, the
+# camera unused, its own timeout, no gazed or a gazed error; PAM_IGNORE with
+# no face enrolled (measured against a stand-in gazed). pam_fprintd 1.94.5
+# gives PAM_MAXTRIES for a refused finger and PAM_AUTHINFO_UNAVAIL for no
+# finger before the delay, no reader, no fprintd, nothing enrolled or a
+# reader error (measured with libfprint's virtual_device reader). Only that
+# refusal code jumps to its authfail; the pam_permit line after each module
+# jumps every other result past the count. Never a jump on a module's other
+# codes: pam_setcred replays the jumps, and with the module missing that
+# jump would fail it (tests/test_pam_finger_tries.sh). After 5 refusals of a
+# factor its preauth holds that factor, with no end of its own
+# (unlock_time=0): the stack skips it, says why with pam_echo (also right
+# after the 5th refusal; the greeter knows the finger's line, the face's
+# shows as pam_gaze's own lines do) and goes on to the next factor and the
+# password as usual, with no failure and nothing in the password's count.
+# Only a success clears it: the password, the other factor or the key (here
+# or at the lock), with authsucc and deny=0, since with deny=5 it keeps a
+# held count; a reboot does not.
+auth      required                   pam_shells.so
+auth      requisite                  pam_faillock.so    preauth
+auth      [success=ok default=6]     pam_listfile.so    item=user sense=allow onerr=fail file=/run/hyprnux-login/face-users
+auth      [success=ok auth_err=4 default=5] pam_faillock.so preauth silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=5 unlock_time=0
+-auth     [success=17 auth_err=1 default=ignore] pam_gaze.so local
+auth      [default=3]                pam_permit.so
+auth      [default=ignore]           pam_faillock.so    authfail silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=5 unlock_time=0
+auth      [auth_err=ignore default=1] pam_faillock.so   preauth silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=5 unlock_time=0
+auth      [default=ignore]           pam_echo.so        Too many face tries. Use your password.
+auth      [success=7 default=ignore] pam_listfile.so    item=user sense=allow onerr=fail file=/run/hyprnux-login/greeter/finger-skip quiet
+auth      [success=ok default=6]     pam_listfile.so    item=user sense=allow onerr=fail file=/run/hyprnux-login/finger-users quiet
+auth      [success=ok auth_err=4 default=5] pam_faillock.so preauth silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=5 unlock_time=0
+-auth     [success=9 maxtries=1 default=ignore] pam_fprintd.so max-tries=1 timeout=10
+auth      [default=3]                pam_permit.so
+auth      [default=ignore]           pam_faillock.so    authfail silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=5 unlock_time=0
+auth      [auth_err=ignore default=1] pam_faillock.so   preauth silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=5 unlock_time=0
+auth      [default=ignore]           pam_echo.so        Too many fingerprint tries. Use your password.
+auth      [success=ok default=1]     pam_listfile.so    item=user sense=allow onerr=fail file=/run/hyprnux-login/key-users
+-auth     [success=3 default=ignore] pam_u2f.so         conf=/usr/share/hyprnux-login/pam_u2f.conf authfile=/etc/hyprnux/u2f/%u expand origin=pam://hyprnux appid=pam://hyprnux userpresence=1 pinverification=1 cue
+-auth     [success=2 default=ignore] pam_systemd_home.so
+auth      [success=1 conv_err=die authtok_err=die default=bad] pam_unix.so
+auth      [default=die]              pam_faillock.so    authfail
+auth      optional                   pam_permit.so
+auth      required                   pam_env.so
+auth      required                   pam_faillock.so    authsucc
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=0
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=0
+auth      [success=1 default=ignore] pam_exec.so        quiet quiet_log type=auth /usr/lib/hyprnux-login/keyring-at-login
+-auth     optional                   pam_gnome_keyring.so
+
+account   required                   pam_succeed_if.so  uid >= 1000 quiet
+account   include                    system-local-login
+
+password  include                    system-local-login
+
+# pam_exec hands its child the PAM environment, which at open_session holds
+# what the greeter sent with start_session: clean-exec swaps it for a fixed
+# one before the root script. See docs/hyprnux-login.md, "Security".
+session   optional                   pam_exec.so         type=open_session quiet /usr/lib/hyprnux-login/clean-exec /usr/lib/hyprnux-login/reap-greeter
+session   required                   pam_env.so          conffile=/usr/share/hyprnux-login/session-env.conf readenv=0
+session   include                    system-local-login
+-session  optional                   pam_gnome_keyring.so auto_start

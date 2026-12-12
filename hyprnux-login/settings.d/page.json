@@ -1,0 +1,410 @@
+{
+  "id": "login",
+  "name": "$login.page.name",
+  "icon": "lock",
+  "category": "Accounts",
+  "order": 210,
+  "elevated": true,
+  "configFile": "/etc/hyprnux-login/login.json",
+  "configFormat": "json",
+  "sections": [
+    {
+      "title": "$login.sections.screen",
+      "condition": { "source": "loginScreen", "key": "state", "in": ["missing", "off", "other", "replaceable"] },
+      "controls": [
+        {
+          "type": "info", "variant": "warning", "label": "", "value": "$login.screen.missing",
+          "condition": { "source": "loginScreen", "key": "state", "eq": "missing" }
+        },
+        {
+          "type": "info", "variant": "warning", "label": "", "value": "$login.screen.off",
+          "condition": { "source": "loginScreen", "key": "state", "eq": "off" }
+        },
+        {
+          "type": "action", "source": "loginScreen", "id": "turnOn", "elevated": true,
+          "label": "$login.screen.turnOn.label", "busyLabel": "$login.screen.turnOn.busy",
+          "description": "$login.screen.nextStart",
+          "condition": { "source": "loginScreen", "key": "state", "eq": "off" }
+        },
+        {
+          "type": "info", "label": "", "source": "loginScreen", "value": "$login.screen.other",
+          "values": { "name": "displayManagerName" },
+          "condition": { "source": "loginScreen", "key": "state", "in": ["other", "replaceable"] }
+        },
+        {
+          "type": "action", "source": "loginScreen", "id": "replace", "elevated": true,
+          "label": "$login.screen.replace.label", "busyLabel": "$login.screen.replace.busy",
+          "description": "$login.screen.nextStart",
+          "condition": { "source": "loginScreen", "key": "state", "eq": "replaceable" }
+        }
+      ]
+    },
+    {
+      "title": "$login.sections.users",
+      "controls": [
+        {
+          "type": "info", "variant": "warning", "label": "", "value": "$login.status.fileIgnored",
+          "condition": { "store": "login-status", "key": "loginJson", "eq": "ignored" }
+        },
+        {
+          "type": "info", "label": "", "value": "$login.usersEnterprise",
+          "condition": { "store": "system", "key": "edition", "eq": "enterprise" }
+        },
+        {
+          "type": "toggle",
+          "key": "users.showList",
+          "label": "$login.usersShowList.label",
+          "default": true,
+          "condition": { "store": "system", "key": "edition", "ne": "enterprise" }
+        },
+        {
+          "type": "toggle",
+          "key": "users.rememberLast",
+          "label": "$login.usersRememberLast.label",
+          "default": true,
+          "enabledWhen": { "key": "users.showList", "ne": false },
+          "condition": { "store": "system", "key": "edition", "ne": "enterprise" }
+        },
+        {
+          "type": "toggle",
+          "key": "sessions.allowChoice",
+          "label": "$login.sessionsAllowChoice.label",
+          "description": "$login.sessionsAllowChoice.description",
+          "default": false
+        },
+        {
+          "type": "page",
+          "id": "autologin",
+          "label": "$login.autoLogin.label",
+          "summary": [
+            { "template": "$login.autoLogin.summaryOn", "condition": { "key": "autoLogin.enabled", "eq": true } },
+            { "template": "$login.autoLogin.summaryOff" }
+          ],
+          "condition": { "store": "system", "key": "edition", "ne": "enterprise" },
+          "sections": [
+            {
+              "title": "",
+              "controls": [
+                {
+                  "type": "toggle",
+                  "key": "autoLogin.enabled",
+                  "label": "$login.autoLoginEnabled.label",
+                  "description": "$login.autoLoginEnabled.description",
+                  "info": "$login.autoLoginEnabled.info",
+                  "default": false
+                },
+                {
+                  "type": "dropdown",
+                  "key": "autoLogin.user",
+                  "label": "$login.autoLoginUser.label",
+                  "optionsFrom": { "source": "users", "key": "humans" },
+                  "enabledWhen": { "key": "autoLogin.enabled", "eq": true }
+                },
+                {
+                  "type": "info",
+                  "store": "login-status",
+                  "key": "autoLogin.reason",
+                  "label": "$login.autoLoginStatus.label",
+                  "options": [
+                    { "value": "ok", "label": "$login.autoLoginStatus.options.ok" },
+                    { "value": "disabled", "label": "$login.autoLoginStatus.options.disabled" },
+                    { "value": "enterprise-forbidden", "label": "$login.autoLoginStatus.options.enterpriseForbidden" },
+                    { "value": "no-user", "label": "$login.autoLoginStatus.options.noUser" },
+                    { "value": "not-first-boot", "label": "$login.autoLoginStatus.options.notFirstBoot" },
+                    { "value": "previous-attempt-marker", "label": "$login.autoLoginStatus.options.previousAttemptMarker" },
+                    { "value": "no-such-account", "label": "$login.autoLoginStatus.options.noSuchAccount" },
+                    { "value": "uid-out-of-range", "label": "$login.autoLoginStatus.options.uidOutOfRange" },
+                    { "value": "no-valid-shell", "label": "$login.autoLoginStatus.options.noSession" },
+                    { "value": "shell-not-listed", "label": "$login.autoLoginStatus.options.noSession" },
+                    { "value": "no-shadow-entry", "label": "$login.autoLoginStatus.options.noShadowEntry" },
+                    { "value": "locked-account", "label": "$login.autoLoginStatus.options.lockedAccount" },
+                    { "value": "empty-password", "label": "$login.autoLoginStatus.options.emptyPassword" },
+                    { "value": "account-expired", "label": "$login.autoLoginStatus.options.accountExpired" },
+                    { "value": "password-expired", "label": "$login.autoLoginStatus.options.passwordChange" },
+                    { "value": "password-must-change", "label": "$login.autoLoginStatus.options.passwordChange" },
+                    { "value": "disk-not-passphrase-gated", "label": "$login.autoLoginStatus.options.diskNotPassphraseGated" },
+                    { "value": "render-config-error", "label": "$login.autoLoginStatus.options.renderConfigError" }
+                  ]
+                },
+                {
+                  "type": "info",
+                  "label": "",
+                  "value": "$login.autoLogin.keyring"
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "list",
+          "key": "users.hidden",
+          "label": "$login.usersHidden.label",
+          "description": "$login.usersHidden.description",
+          "addLabel": "$login.usersHidden.add",
+          "advanced": true
+        }
+      ]
+    },
+    {
+      "title": "$login.sections.look",
+      "controls": [
+        {
+          "type": "segmented", "key": "look.theme", "label": "$login.lookTheme.label", "default": "dark",
+          "options": [
+            { "label": "$login.lookTheme.options.dark", "value": "dark" },
+            { "label": "$login.lookTheme.options.light", "value": "light" }
+          ]
+        },
+        {
+          "type": "segmented", "key": "look.style", "label": "$login.lookStyle.label", "info": "$login.lookStyle.info",
+          "default": "sonoma",
+          "options": [
+            { "label": "$login.lookStyle.options.sonoma", "value": "sonoma" },
+            { "label": "$login.lookStyle.options.lock", "value": "lock" },
+            { "label": "$login.lookStyle.options.card", "value": "card" }
+          ]
+        },
+        { "type": "color", "key": "look.accentColor", "label": "$login.lookAccentColor.label",
+          "description": "$login.lookAccentColor.description",
+          "presets": ["#4D8FEB", "#4DC77A", "#EBB833", "#EB5252", "#9B59B6", "#E67E22"] },
+        {
+          "type": "segmented", "key": "look.background.mode", "label": "$login.lookBackgroundMode.label", "info": "$login.lookBackgroundMode.info",
+          "default": "image",
+          "options": [
+            { "label": "$login.lookBackgroundMode.options.color", "value": "color" },
+            { "label": "$login.lookBackgroundMode.options.image", "value": "image" }
+          ],
+          "defaultWhen": [
+            { "set": "look.background.image", "value": "image" },
+            { "set": "look.background.color", "value": "color" },
+            { "condition": { "absent": { "file": "/usr/share/backgrounds/hyprnux/default.jpg" } }, "value": "color" }
+          ]
+        },
+        { "type": "color", "key": "look.background.color", "label": "$login.lookBackgroundColor.label", "default": "#080A1E",
+          "condition": { "key": "look.background.mode", "ne": "image" } },
+        { "type": "library_picker", "key": "look.background.image", "label": "$login.lookBackgroundImage.label",
+          "pick": "image", "filter": "system-stills", "addedFolder": "/usr/share/backgrounds/hyprnux-login",
+          "default": "/usr/share/backgrounds/hyprnux/default.jpg",
+          "condition": { "key": "look.background.mode", "eq": "image" } },
+        { "type": "image_import", "key": "look.background.image", "label": "$login.lookBackgroundImage.useWallpaper.label",
+          "from": "wallpaper", "into": "/usr/share/backgrounds/hyprnux-login",
+          "writesWith": { "look.background.mode": "image" }, "writesOvershoot": "look.background.overshoot",
+          "condition": { "key": "look.background.mode", "eq": "image" } },
+        { "type": "image_import", "key": "look.background.image", "label": "$login.lookBackgroundImage.importFile.label",
+          "from": "file", "into": "/usr/share/backgrounds/hyprnux-login",
+          "writesWith": { "look.background.mode": "image" },
+          "condition": { "key": "look.background.mode", "eq": "image" } },
+        { "type": "info", "label": "", "value": "$login.lookBackgroundImage.copiedOnSave",
+          "condition": { "key": "look.background.mode", "eq": "image" } },
+        {
+          "type": "page",
+          "id": "clock",
+          "label": "$login.lookClock.label",
+          "summary": { "key": "look.clock.format" },
+          "sections": [
+            { "title": "", "controls": [
+              {
+                "type": "segmented", "key": "look.clock.format", "label": "$login.lookClockFormat.label", "info": "$login.lookClockFormat.info", "default": "24h",
+                "options": [
+                  { "label": "$login.lookClockFormat.options.auto", "value": "auto" },
+                  { "label": "$login.lookClockFormat.options.24h", "value": "24h" },
+                  { "label": "$login.lookClockFormat.options.12h", "value": "12h" }
+                ]
+              },
+              { "type": "toggle", "key": "look.clock.showDate", "label": "$login.lookClockShowDate.label", "default": true }
+            ]}
+          ]
+        },
+        {
+          "type": "segmented", "key": "look.logo.mode", "label": "$login.lookLogoMode.label", "default": "none",
+          "options": [
+            { "label": "$login.lookLogoMode.options.none", "value": "none" },
+            { "label": "$login.lookLogoMode.options.hyprnux", "value": "hyprnux" },
+            { "label": "$login.lookLogoMode.options.image", "value": "image" }
+          ]
+        },
+        { "type": "dropdown", "key": "look.logo.image", "label": "$login.lookLogoImage.label", "info": "$login.lookLogoImage.info",
+          "optionsFrom": { "source": "images", "key": "/usr/share/hyprnux/logos" }, "presentation": "grid",
+          "condition": { "key": "look.logo.mode", "eq": "image" } },
+        { "type": "image_import", "key": "look.logo.image", "label": "$login.lookLogoImage.importFile.label",
+          "from": "file", "into": "/usr/share/hyprnux/logos",
+          "condition": { "key": "look.logo.mode", "eq": "image" } },
+        { "type": "toggle", "key": "look.glass", "label": "$login.lookGlass.label", "info": "$login.lookGlass.info",
+          "default": true, "condition": { "present": { "file": "/usr/lib/hyprglass/hyprglass.so" } } }
+      ]
+    },
+    {
+      "title": "$login.sections.keyboard",
+      "controls": [
+        { "type": "dropdown", "key": "keyboard.layout", "label": "$login.keyboardLayout.label", "info": "$login.keyboardLayout.info", "default": "",
+          "options": [ { "value": "", "label": "$login.keyboardLayout.options.computer", "pinned": true } ],
+          "optionsFrom": { "source": "keyboard", "key": "layouts" } },
+        { "type": "dropdown", "key": "keyboard.variant", "label": "$login.keyboardVariant.label",
+          "optionsFrom": { "source": "keyboard", "key": "variants", "of": "keyboard.layout" },
+          "condition": { "all": [ { "key": "keyboard.layout", "ne": null }, { "key": "keyboard.layout", "ne": "" } ] } },
+        { "type": "action", "label": "$login.keyboardAsSession.label",
+          "set": { "keyboard.layout":  { "source": "keyboard", "key": "session.layout" },
+                   "keyboard.variant": { "source": "keyboard", "key": "session.variant" } } },
+        { "type": "text", "key": "keyboard.model", "label": "$login.keyboardModel.label", "info": "$login.keyboardModel.info",
+          "placeholder": "pc105", "advanced": true },
+        { "type": "text", "key": "keyboard.options", "label": "$login.keyboardOptions.label", "info": "$login.keyboardOptions.info",
+          "placeholder": "ctrl:nocaps", "advanced": true },
+        { "type": "toggle", "key": "keyboard.numlock", "label": "$login.keyboardNumlock.label",
+          "default": false }
+      ]
+    },
+    {
+      "title": "$login.sections.security",
+      "controls": [
+        { "type": "text", "key": "look.message", "label": "$login.lookMessage.label", "maxLength": 200,
+          "placeholder": "$login.lookMessage.placeholder" },
+        { "type": "toggle", "key": "look.showHostname", "label": "$login.lookShowHostname.label", "default": false },
+        {
+          "type": "page",
+          "id": "legal",
+          "label": "$login.legal.label",
+          "summary": [
+            { "template": "$login.legal.summaryOn", "condition": { "key": "legal.enabled", "eq": true } },
+            { "template": "$login.legal.summaryOff" }
+          ],
+          "sections": [
+            { "title": "", "controls": [
+              { "type": "toggle", "key": "legal.enabled", "label": "$login.legalEnabled.label",
+                "description": "$login.legalEnabled.description", "default": false },
+              { "type": "text", "key": "legal.title", "label": "$login.legalTitle.label", "maxLength": 80,
+                "enabledWhen": { "key": "legal.enabled", "eq": true } },
+              { "type": "text", "key": "legal.text", "label": "$login.legalText.label", "multiline": true, "maxLength": 4000,
+                "enabledWhen": { "key": "legal.enabled", "eq": true } }
+            ]}
+          ]
+        },
+        { "type": "toggle", "key": "security.textConsoles", "label": "$login.securityTextConsoles.label", "info": "$login.securityTextConsoles.info",
+          "default": false, "advanced": true }
+      ]
+    },
+    {
+      "title": "$login.sections.a11y",
+      "controls": [
+        {
+          "type": "segmented", "key": "a11y.onScreenKeyboard", "label": "$login.a11yOnScreenKeyboard.label", "default": "touch",
+          "options": [
+            { "label": "$login.a11yOnScreenKeyboard.options.never", "value": "never" },
+            { "label": "$login.a11yOnScreenKeyboard.options.touch", "value": "touch" },
+            { "label": "$login.a11yOnScreenKeyboard.options.always", "value": "always" }
+          ]
+        },
+        { "type": "toggle", "key": "a11y.reduceMotion", "label": "$login.a11yReduceMotion.label", "default": false },
+        { "type": "toggle", "key": "a11y.highContrast", "label": "$login.a11yHighContrast.label", "default": false }
+      ]
+    },
+    {
+      "title": "$login.sections.screens",
+      "controls": [
+        {
+          "type": "segmented", "key": "screen.card", "label": "$login.screenCard.label", "info": "$login.screenCard.info", "default": "all",
+          "options": [
+            { "label": "$login.screenCard.options.all", "value": "all" },
+            { "label": "$login.screenCard.options.primary", "value": "primary" },
+            { "label": "$login.screenCard.options.pointer", "value": "pointer" }
+          ]
+        },
+        {
+          "type": "dropdown", "key": "screen.ambientAfter", "label": "$login.screenAmbientAfter.label",
+          "description": "$login.screenAmbientAfter.description", "default": 30,
+          "options": [
+            { "label": "$login.durations.15s", "value": 15 },
+            { "label": "$login.durations.30s", "value": 30 },
+            { "label": "$login.durations.1min", "value": 60 },
+            { "label": "$login.durations.2min", "value": 120 },
+            { "label": "$login.durations.never", "value": 0 }
+          ]
+        },
+        {
+          "type": "dropdown", "key": "screen.offAfter", "label": "$login.screenOffAfter.label", "default": 120,
+          "options": [
+            { "label": "$login.durations.1min", "value": 60 },
+            { "label": "$login.durations.2min", "value": 120 },
+            { "label": "$login.durations.5min", "value": 300 },
+            { "label": "$login.durations.10min", "value": 600 },
+            { "label": "$login.durations.never", "value": 0 }
+          ]
+        },
+        { "type": "toggle", "key": "power.showButtons", "label": "$login.powerShowButtons.label", "default": true }
+      ]
+    },
+    {
+      "title": "$login.sections.language",
+      "controls": [
+        {
+          "type": "dropdown",
+          "key": "language",
+          "label": "$login.language.label",
+          "default": "",
+          "optionsFrom": { "source": "i18n", "key": "languages" },
+          "options": [
+            {
+              "label": "$login.language.system",
+              "value": "",
+              "pinned": true,
+              "nameFrom": { "source": "locale", "key": "baseline.languageName" }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "title": "$login.sections.diagnostic",
+      "advanced": true,
+      "controls": [
+        { "type": "info", "store": "login-status", "key": "loginJson", "label": "$login.diagnostic.loginJson.label",
+          "options": [
+            { "value": "ok", "label": "$login.diagnostic.loginJson.options.ok" },
+            { "value": "missing", "label": "$login.diagnostic.loginJson.options.missing" },
+            { "value": "ignored", "label": "$login.diagnostic.loginJson.options.ignored" }
+          ] },
+        { "type": "info", "store": "login-status", "key": "keyboardSource", "label": "$login.diagnostic.keyboardSource.label",
+          "options": [
+            { "value": "login.json", "label": "$login.diagnostic.keyboardSource.options.page" },
+            { "value": "localectl", "label": "$login.diagnostic.keyboardSource.options.system" },
+            { "value": "vconsole", "label": "$login.diagnostic.keyboardSource.options.console" },
+            { "value": "default", "label": "$login.diagnostic.keyboardSource.options.default" }
+          ] },
+        { "type": "info", "store": "login-status", "key": "edition", "label": "$login.diagnostic.edition.label",
+          "options": [
+            { "value": "community", "label": "Community" },
+            { "value": "pro", "label": "Pro" },
+            { "value": "enterprise", "label": "Enterprise" }
+          ] }
+      ]
+    },
+    {
+      "title": "$login.sections.screen",
+      "advanced": true,
+      "condition": { "source": "loginScreen", "key": "state", "in": ["on", "restorable"] },
+      "controls": [
+        {
+          "type": "info", "label": "", "source": "loginScreen", "value": "$login.screen.replaced",
+          "values": { "name": "replacedName" },
+          "condition": { "source": "loginScreen", "key": "state", "eq": "restorable" }
+        },
+        {
+          "type": "action", "source": "loginScreen", "id": "restore", "elevated": true,
+          "label": "$login.screen.restore.label", "busyLabel": "$login.screen.restore.busy",
+          "description": "$login.screen.nextStart",
+          "condition": { "source": "loginScreen", "key": "state", "eq": "restorable" }
+        },
+        {
+          "type": "action", "source": "loginScreen", "id": "turnOff", "elevated": true,
+          "label": "$login.screen.turnOff.label", "busyLabel": "$login.screen.turnOff.busy",
+          "description": "$login.screen.turnOff.description",
+          "confirm": {
+            "title": "$login.screen.turnOff.confirm.title",
+            "body": "$login.screen.turnOff.confirm.body",
+            "confirmLabel": "$login.screen.turnOff.confirm.button"
+          },
+          "condition": { "source": "loginScreen", "key": "state", "eq": "on" }
+        }
+      ]
+    }
+  ]
+}

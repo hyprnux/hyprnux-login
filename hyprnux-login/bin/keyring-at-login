@@ -1,0 +1,130 @@
+#!/bin/bash -p
+# hyprnux-login: keyring-at-login. Run as root by pam_exec, in the auth stack
+# of hyprnux-login (pam.d/hyprnux-login), on the line just before
+# pam_gnome_keyring. It answers one question: did this account ask to keep its
+# login keyring closed? (Settings > Security, key keyring.openAtLogin.)
+#
+#   exit 0  the setting says "closed": the PAM line [success=1 default=ignore]
+#           jumps over the keyring line, so the typed password never reaches it.
+#   exit 1  anything else (no setting, "open", no such account, an unreadable,
+#           oversized or malformed file, a timeout, any error): the PAM line
+#           ignores it and the keyring line runs. The default is an open keyring.
+#
+# The first line is "#!/bin/bash -p" (privileged mode: bash reads no BASH_ENV
+# or ENV file and imports no function from the environment pam_exec hands it).
+# Always run it by its path, as pam_exec does, never as "bash keyring-at-login":
+# that would drop the -p.
+#
+# It never fails a login by itself (the PAM line cannot fail the stack) and
+# writes no file. The only text it sends out is one journal line, when it
+# answers 0 (pam_exec throws away stdout and stderr). No -e: every step that
+# can fail ends in keep_open, and only one place can reach closed. Every
+# command that can wait on something outside this machine (the account
+# database through NSS, the journal socket, the account's files) runs under
+# timeout, so a login never waits on them for long.
+#
+# Who runs what: this script (root) only checks PAM_USER against the passwd
+# database and compares one word. Everything that touches the account's files
+# (realpath, stat, jq) runs as that account, through setpriv, in a short-lived
+# child with an empty environment, no supplementary groups, no capabilities and
+# no_new_privs, so it can read nothing the account cannot, and the account's
+# JSON is parsed by a process that is not root. See packages/hyprnux-login/
+# docs/4-behaviour.md, "The keyring".
+#
+# Known limits (said in the docs, Settings shows the switch as the file says):
+# it reads <home>/.config/hyprnux-shell/config.json. Settings and the shell
+# write under XDG_CONFIG_HOME (services/Config.qml of hyprnux-shell); an account
+# that moved it writes elsewhere, and the keyring stays open while the screen
+# says "off". A home that is not mounted yet at the auth step (systemd-homed,
+# an encrypted home) has no file to read: the keyring stays open.
+set -u
+PATH=/usr/bin
+export PATH
+LC_ALL=C
+export LC_ALL
+umask 077
+
+CAP=1048576   # bytes: a settings file bigger than this is not read
+WAIT=2        # seconds for one read; two files, so the reads take 4 s at most
+              # (a whole login: those 4 s, plus getent and logger at 2 s each, 3 with the KILL: about 10 s worst case)
+NSS_WAIT=2    # seconds for the account database and for the journal line
+
+keep_open() { exit 1; }
+closed() {
+    /usr/bin/timeout -k 1 "$NSS_WAIT" /usr/bin/logger -t keyring-at-login -p authpriv.info \
+        "login keyring left closed for $user (the account's own setting)" 2>/dev/null
+    exit 0
+}
+
+cd / || keep_open
+
+# 1. The account. PAM_USER is what pam_exec exports; pam_unix has accepted the
+#    password for it by now (the jump to this line is after authfail's die).
+#    Only a human account of this system: a login name of Hyprnux's own shape
+#    (packages/hyprnux-settings/src/users/model.rs, new_user_name_is_valid),
+#    known to getent, with a uid from 1000 up to the DynamicUser range.
+user=${PAM_USER-}
+[[ $user =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || keep_open
+entry=$(/usr/bin/timeout -k 1 "$NSS_WAIT" /usr/bin/getent passwd "$user" 2>/dev/null) || keep_open
+[[ $entry != *$'\n'* ]] || keep_open
+IFS=: read -r name _ uid gid _ home _ <<<"$entry"
+[[ $name == "$user" ]] || keep_open
+[[ $uid =~ ^[1-9][0-9]{0,9}$ && $gid =~ ^[0-9]{1,10}$ ]] || keep_open
+(( uid >= 1000 && uid < 61184 )) || keep_open
+[[ $home == /?* && $home != *[[:cntrl:]]* ]] || keep_open
+
+# 2. What the account's own process does with one file (fixed text; the file,
+#    its expected owner, the folder it must stay under and the size cap come as
+#    arguments, never spliced into the text). Prints on, off or none; any
+#    refusal prints nothing. A link is followed only if it ends under the
+#    folder given; the file must be a regular file of that owner, not empty,
+#    at most the cap; the memory is capped; jq is the last command, so it is
+#    the one the timeout kills. jq -s reads the whole file first: a parse error
+#    prints nothing, and anything but exactly one JSON value that is an object
+#    (two objects, an object followed by junk) is "none", as Settings reads
+#    such a file (invalid). "off" only when the value is the boolean false.
+IFS= read -r -d '' SNIPPET <<'EOS' || true
+ulimit -v 1048576 2>/dev/null
+f=$1 owner=$2 under=$3 cap=$4
+real=$(/usr/bin/realpath -e -- "$f" 2>/dev/null) || exit 3
+if [[ -n $under ]]; then
+    base=$(/usr/bin/realpath -e -- "$under" 2>/dev/null) || exit 3
+    [[ $real == "$base"/* ]] || exit 3
+fi
+info=$(/usr/bin/stat -c '%F|%u|%s' -- "$real" 2>/dev/null) || exit 3
+IFS='|' read -r kind fowner size <<<"$info"
+[[ $kind == 'regular file' && $fowner == "$owner" && $size =~ ^[0-9]+$ ]] || exit 3
+(( 10#$size <= cap )) || exit 3
+exec /usr/bin/jq -r -s 'try (if length != 1 or (.[0] | type) != "object" then "none" elif .[0].keyring.openAtLogin == false then "off" elif .[0].keyring.openAtLogin == true then "on" else "none" end) catch "none"' "$real" 2>/dev/null
+EOS
+
+# 3. Ask for one tier: tier FILE OWNER-UID UNDER-FOLDER. The answer comes back
+#    in $answer. `read -t` gives up after $WAIT seconds even if the child is
+#    stuck in the kernel (a home on a dead network disk): the child is left
+#    behind, never waited for, and the answer stays "none".
+answer=none
+tier() {
+    local out=
+    answer=none
+    IFS= read -r -t "$WAIT" out < <(
+        /usr/bin/env -i PATH=/usr/bin LC_ALL=C HOME="$home" \
+            /usr/bin/timeout -k 1 "$WAIT" \
+            /usr/bin/setpriv --reuid="$uid" --regid="$gid" --clear-groups \
+                --inh-caps=-all --no-new-privs \
+            /usr/bin/bash -c "$SNIPPET" keyring-at-login "$1" "$2" "$3" "$CAP" \
+            </dev/null 2>/dev/null
+    )
+    case $out in
+        off | on) answer=$out ;;
+    esac
+}
+
+# 4. The account's own file first (the Settings switch writes it), then the
+#    computer's (an administrator's default, root's, outside any home). The
+#    first tier that holds a true or false wins; none at all means open.
+tier "$home/.config/hyprnux-shell/config.json" "$uid" "$home"
+if [[ $answer == none ]]; then
+    tier /etc/hyprnux-shell/config.json 0 ""
+fi
+[[ $answer == off ]] && closed
+keep_open

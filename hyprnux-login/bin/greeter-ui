@@ -1,0 +1,14 @@
+#!/bin/bash
+# hyprnux-login: greeter-ui — run once by the login Hyprland's own
+# "hyprland.start" event (see /usr/share/hyprnux-login/hyprland.lua). Records
+# qs's exit code for greeter-session to read, then exits this Hyprland.
+# See docs/hyprnux-login.md, "Boot to session" step 4 and "The launcher".
+# The three commands below are the exact fixed sequence from the contract,
+# unconditional (no -e): qs's own exit code must reach qs-status whatever
+# it is, and Hyprland must always be told to exit afterward, even if qs's
+# exit code is nonzero.
+set -uo pipefail
+
+qs -p /usr/share/hyprnux-login/shell/greeter.qml
+echo $? > /run/hyprnux-login/greeter/qs-status
+hyprctl dispatch 'hl.dsp.exit()'

@@ -1,0 +1,1 @@
+../../../../../services/hyprland/Hyprctl.mjs

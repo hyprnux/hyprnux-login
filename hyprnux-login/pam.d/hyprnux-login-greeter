@@ -1,0 +1,21 @@
+#%PAM-1.0
+# hyprnux-login: PAM service for the greeter's own session, restricted to
+# the hyprnux-greeter account. pam_systemd here is what gives the greeter a
+# logind session at all (screen/input access, no video group needed). See
+# docs/hyprnux-login.md, "Security" (PAM).
+auth      required   pam_succeed_if.so  user = hyprnux-greeter quiet_success
+auth      required   pam_permit.so
+
+account   required   pam_succeed_if.so  user = hyprnux-greeter quiet_success
+account   required   pam_permit.so
+
+password  required   pam_deny.so
+
+session   required   pam_succeed_if.so  user = hyprnux-greeter quiet_success
+session   optional   pam_loginuid.so
+session   required   pam_limits.so
+session   required   pam_env.so          conffile=/usr/share/hyprnux-login/session-env.conf readenv=0
+session   required   pam_systemd.so
+# Same rule as in hyprnux-login: a session pam_exec line starts its script
+# through clean-exec, which gives it a fixed environment.
+session   optional   pam_exec.so         type=close_session quiet /usr/lib/hyprnux-login/clean-exec /usr/lib/hyprnux-login/reap-greeter

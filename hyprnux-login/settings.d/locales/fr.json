@@ -1,0 +1,300 @@
+{
+  "login": {
+    "page": {
+      "name": "Connexion"
+    },
+    "sections": {
+      "users": "Comptes",
+      "look": "Apparence",
+      "keyboard": "Clavier",
+      "security": "Messages et sécurité",
+      "a11y": "Accessibilité",
+      "screens": "Écrans et alimentation",
+      "language": "Langue",
+      "diagnostic": "Diagnostic",
+      "screen": "Écran de connexion",
+      "keyring": "Trousseau"
+    },
+    "screen": {
+      "missing": "Il manque hyprnux-login.",
+      "off": "L’écran de connexion Hyprnux n’est pas activé.",
+      "nextStart": "Au prochain démarrage de l’ordinateur.",
+      "turnOn": {
+        "label": "L’activer",
+        "busy": "Activation…"
+      },
+      "other": "{{name}} gère déjà la connexion.",
+      "replace": {
+        "label": "Le remplacer par l’écran de connexion Hyprnux",
+        "busy": "Remplacement…"
+      },
+      "replaced": "L’écran de connexion Hyprnux a remplacé {{name}}.",
+      "restore": {
+        "label": "Le remettre",
+        "busy": "Remise en place…"
+      },
+      "turnOff": {
+        "label": "Désactiver",
+        "busy": "Désactivation…",
+        "description": "Sans autre écran : démarrage en mode texte.",
+        "confirm": {
+          "title": "Désactiver l’écran de connexion Hyprnux ?",
+          "body": "Au prochain démarrage, la connexion se fera en mode texte.",
+          "button": "Désactiver"
+        }
+      }
+    },
+    "usersShowList": {
+      "label": "Afficher la liste des comptes"
+    },
+    "usersRememberLast": {
+      "label": "Présélectionner le dernier compte"
+    },
+    "sessionsAllowChoice": {
+      "label": "Choisir la session à la connexion",
+      "description": "Si plusieurs environnements sont installés"
+    },
+    "autoLogin": {
+      "label": "Connexion automatique",
+      "keyring": "Trousseau fermé : une app demande un mot de passe.",
+      "summaryOn": "Activée",
+      "summaryOff": "Désactivée"
+    },
+    "autoLoginEnabled": {
+      "label": "Se connecter automatiquement",
+      "description": "Seulement si le disque demande un mot de passe",
+      "info": "Le mot de passe du disque protège déjà l’ordinateur."
+    },
+    "autoLoginUser": {
+      "label": "Compte"
+    },
+    "keyringOpen": {
+      "label": "Ouvrir le trousseau à ma connexion",
+      "description": "Désactivé : une app demande un mot de passe",
+      "info": "Garde les mots de passe des apps. Reste fermé en connexion automatique."
+    },
+    "usersHidden": {
+      "label": "Comptes masqués",
+      "description": "Ils peuvent se connecter en tapant leur nom",
+      "add": "Masquer un compte…"
+    },
+    "lookTheme": {
+      "label": "Thème",
+      "options": {
+        "dark": "Sombre",
+        "light": "Clair"
+      }
+    },
+    "lookStyle": {
+      "label": "Style de l’écran",
+      "info": "L’écran de verrouillage prend aussi ce style.",
+      "options": {
+        "sonoma": "Grande horloge",
+        "lock": "Verrou",
+        "card": "Carte"
+      }
+    },
+    "lookAccentColor": {
+      "label": "Couleur d’accent",
+      "description": "Vide : comme l’ordinateur"
+    },
+    "lookBackgroundMode": {
+      "label": "Fond",
+      "info": "Une image choisie est copiée pour tout l’ordinateur.",
+      "options": {
+        "color": "Couleur",
+        "image": "Image"
+      }
+    },
+    "lookBackgroundColor": {
+      "label": "Couleur du fond"
+    },
+    "lookBackgroundImage": {
+      "label": "Image de fond",
+      "useWallpaper": {
+        "label": "Utiliser mon fond d’écran"
+      },
+      "importFile": {
+        "label": "Choisir une image…"
+      },
+      "copiedOnSave": "L’image est copiée au clic sur « Enregistrer… »."
+    },
+    "lookClock": {
+      "label": "Horloge"
+    },
+    "lookClockFormat": {
+      "label": "Format de l’heure",
+      "info": "Automatique suit les habitudes de la langue de l’écran de connexion.",
+      "options": {
+        "auto": "Automatique",
+        "24h": "24 heures",
+        "12h": "12 heures"
+      }
+    },
+    "lookClockShowDate": {
+      "label": "Afficher la date"
+    },
+    "lookLogoMode": {
+      "label": "Logo",
+      "options": {
+        "none": "Aucun",
+        "hyprnux": "Hyprnux",
+        "image": "Image"
+      }
+    },
+    "lookLogoImage": {
+      "label": "Image du logo",
+      "info": "Un logo choisi est copié pour tout l’ordinateur.",
+      "importFile": {
+        "label": "Choisir un logo…"
+      }
+    },
+    "lookGlass": {
+      "label": "Effet de verre",
+      "info": "Floute le fond derrière la carte de connexion."
+    },
+    "keyboardLayout": {
+      "label": "Disposition",
+      "info": "Pour taper le mot de passe, par exemple AZERTY.",
+      "options": {
+        "computer": "Comme l’ordinateur"
+      }
+    },
+    "keyboardVariant": {
+      "label": "Variante"
+    },
+    "keyboardAsSession": {
+      "label": "Utiliser mon clavier actuel"
+    },
+    "keyboardModel": {
+      "label": "Modèle",
+      "info": "Le modèle de clavier XKB. Vide : comme l’ordinateur."
+    },
+    "keyboardOptions": {
+      "label": "Options",
+      "info": "Options XKB, séparées par des virgules."
+    },
+    "keyboardNumlock": {
+      "label": "Activer le pavé numérique"
+    },
+    "lookMessage": {
+      "label": "Message à l’écran",
+      "placeholder": "En cas de perte, appelez…"
+    },
+    "lookShowHostname": {
+      "label": "Afficher le nom de l’ordinateur"
+    },
+    "legal": {
+      "label": "Mention légale",
+      "summaryOn": "Activée",
+      "summaryOff": "Désactivée"
+    },
+    "legalEnabled": {
+      "label": "Afficher une mention légale",
+      "description": "À accepter avant de se connecter"
+    },
+    "legalTitle": {
+      "label": "Titre"
+    },
+    "legalText": {
+      "label": "Texte"
+    },
+    "securityTextConsoles": {
+      "label": "Autoriser les consoles texte",
+      "info": "Ctrl+Alt+F2 ouvre une console texte. Utile pour dépanner seulement."
+    },
+    "a11yOnScreenKeyboard": {
+      "label": "Clavier à l’écran",
+      "options": {
+        "never": "Jamais",
+        "touch": "Écrans tactiles",
+        "always": "Toujours"
+      }
+    },
+    "a11yReduceMotion": {
+      "label": "Réduire les animations"
+    },
+    "a11yHighContrast": {
+      "label": "Augmenter le contraste"
+    },
+    "screenCard": {
+      "label": "Afficher la carte de connexion sur",
+      "info": "L’écran actif est celui où se trouve la souris.",
+      "options": {
+        "all": "Tous les écrans",
+        "primary": "L’écran principal",
+        "pointer": "L’écran actif"
+      }
+    },
+    "screenAmbientAfter": {
+      "label": "Masquer la carte après",
+      "description": "Seule l’horloge reste jusqu’à l’appui d’une touche"
+    },
+    "screenOffAfter": {
+      "label": "Éteindre l’écran après"
+    },
+    "durations": {
+      "15s": "15 secondes",
+      "30s": "30 secondes",
+      "1min": "1 minute",
+      "2min": "2 minutes",
+      "5min": "5 minutes",
+      "10min": "10 minutes",
+      "never": "Jamais"
+    },
+    "powerShowButtons": {
+      "label": "Afficher les boutons veille et alimentation"
+    },
+    "language": {
+      "label": "Langue",
+      "system": "Comme l’ordinateur ({{name}})"
+    },
+    "status": {
+      "fileIgnored": "Réglages illisibles : l’écran suit ses défauts."
+    },
+    "autoLoginStatus": {
+      "label": "En ce moment",
+      "options": {
+        "ok": "Active au prochain démarrage",
+        "disabled": "Désactivée",
+        "enterpriseForbidden": "Indisponible en Enterprise",
+        "noUser": "Aucun compte choisi",
+        "notFirstBoot": "Déjà utilisée depuis le dernier démarrage",
+        "previousAttemptMarker": "Le dernier essai a échoué ; désactivée jusqu’au prochain démarrage",
+        "noSuchAccount": "Ce compte n’existe plus",
+        "uidOutOfRange": "Ce n’est pas le compte d’une personne",
+        "noSession": "Ce compte ne peut pas ouvrir de session",
+        "noShadowEntry": "Ce compte n’a pas de mot de passe enregistré",
+        "lockedAccount": "Ce compte est verrouillé",
+        "emptyPassword": "Ce compte n’a pas de mot de passe",
+        "accountExpired": "Ce compte a expiré",
+        "passwordChange": "Son mot de passe doit d’abord être changé",
+        "diskNotPassphraseGated": "Seulement si le disque demande un mot de passe au démarrage",
+        "renderConfigError": "Erreur ; voir le journal du système"
+      }
+    },
+    "diagnostic": {
+      "loginJson": {
+        "label": "Fichier de réglages",
+        "options": {
+          "ok": "Lu",
+          "missing": "Pas encore créé (par défaut)",
+          "ignored": "Illisible (par défaut)"
+        }
+      },
+      "keyboardSource": {
+        "label": "Disposition du clavier prise dans",
+        "options": {
+          "page": "Cette page",
+          "system": "Le réglage du système",
+          "console": "La console texte",
+          "default": "Par défaut (US)"
+        }
+      },
+      "edition": {
+        "label": "Édition"
+      }
+    },
+    "usersEnterprise": "Enterprise : on tape son nom, sans connexion auto."
+  }
+}

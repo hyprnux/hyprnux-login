@@ -1,0 +1,6 @@
+{
+  "status": [
+    { "ok": true, "phase": "fresh", "user": null, "applied": [ "language", "keyboard", "timezone", "hostname" ] }
+  ],
+  "set_password": { "ok": false, "error": "wrong-state" }
+}

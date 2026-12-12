@@ -1,0 +1,63 @@
+# hyprnux-firstboot-arm.service: the arming step of every boot.
+#
+# Root decides, from the machine itself, whether a first-boot wizard may
+# exist (docs/first-boot-wizard.md, "Arming"). When it may, the step leaves
+# /run/hyprnux-firstboot/armed; in every other case, and when the step
+# fails, it takes that file away. The socket, the console assistant and the
+# login screen's wizard mode all start from that one file.
+#
+# A machine that finished its first boot has the done marker, and the unit
+# does not even start.
+
+[Unit]
+Description=Hyprnux first-boot arming step
+ConditionPathExists=!/etc/hyprnux/.first-boot-done
+# DefaultDependencies=no: the default ordering puts the unit after
+# basic.target, which comes after sockets.target, and the step must come
+# before the socket. The unit therefore orders itself:
+#   - after the file systems (the state under /var/lib, the done marker under
+#     /etc), after tmpfiles and sysusers (the accounts and groups it looks
+#     at), and after the user database socket, so that the accounts of a
+#     user database service are listed too when that service is on;
+#   - before the engine's socket, before greetd (whose render step reads the
+#     flag) and before sockets.target, so that every boot, the first
+#     included, has decided before anything shows a screen.
+# Nothing here pulls the step in from greetd (no Requires=, no Wants=): a
+# step that fails closes the gate and the machine boots to a normal login.
+DefaultDependencies=no
+After=local-fs.target systemd-tmpfiles-setup.service systemd-sysusers.service systemd-userdbd.socket
+Before=hyprnux-firstboot.socket greetd.service sockets.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/lib/hyprnux-firstboot/hyprnux-firstboot arm
+# The engine's state folder: the step opens it and does not create it. Root
+# only, and it outlives the unit (a state folder is never removed on stop).
+StateDirectory=hyprnux-firstboot
+StateDirectoryMode=0700
+# The flag's folder, /run/hyprnux-firstboot, is made by the engine itself
+# (it checks the owner and the mode of a folder it finds). No
+# RuntimeDirectory= here: systemd would remove the folder, and the flag with
+# it, when this oneshot stops.
+#
+# Hardening. No ProtectSystem=: the step writes /etc/hyprnux (the done
+# marker, when it finds the machine complete), /var/lib and /run. The
+# address families are the ones getent and userdbctl need to reach the
+# system bus and the user database.
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "edition": "community",
+  "users":    { "showList": true, "rememberLast": true, "uidMin": 1000, "uidMax": 60000,
+                "avatars": {} },
+  "keyboard": { "layouts": [ { "layout": "us", "variant": "" }, { "layout": "fr", "variant": "" } ], "model": "", "options": "" },
+  "look": {
+    "theme": "dark",
+    "accentColor": null,
+    "background": { "mode": "color", "image": null, "color": "#0F0F14" }
+  },
+  "screen":   { "offAfter": 4 }
+}

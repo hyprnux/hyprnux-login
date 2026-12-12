@@ -1,0 +1,19 @@
+# Render the login screen's config again once a transaction has put the glass
+# plugin's stack file or Hyprland's header in place (render-config, decide_glass).
+# hyprnux-login-render.path watches the same two files but can fire while only
+# some of a transaction's files are written; this runs once all of them are.
+# The path unit stays: it also covers changes that are not made by pacman.
+# The name sorts after the numbered hooks of systemd (daemon-reload).
+
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Type = Path
+Target = usr/lib/hyprglass/stack
+Target = usr/include/hyprland/src/version.h
+
+[Action]
+Description = Rendering the login screen's config again...
+When = PostTransaction
+Exec = /usr/lib/hyprnux-login/render-hook

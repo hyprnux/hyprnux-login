@@ -1,0 +1,4 @@
+singleton Appearance 1.0 Appearance.qml
+singleton HyprlandData 1.0 HyprlandData.qml
+singleton I18n 1.0 I18n.qml
+singleton KeyboardLayout 1.0 KeyboardLayout.qml

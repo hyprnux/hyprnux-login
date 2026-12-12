@@ -1,0 +1,37 @@
+#%PAM-1.0
+# hyprnux-lock-face: PAM service for unlocking the lock screen with a face.
+# Quickshell's lock calls pam_authenticate only. A locked account
+# (pam_faillock, shared with sudo and the login) is refused at once: preauth
+# only reads that count, and a face never writes it. The face keeps its own
+# count, as at the login: a second pam_faillock with its own
+# folder (/var/lib/hyprnux-login/face-faillock), its settings on its lines
+# (conf=/dev/null) and silent. Only a face not recognised (PAM_AUTH_ERR) is
+# counted; after 5, its preauth refuses at once with no word and without
+# asking gazed, until a success by the password, the finger or the key
+# (unlock_time=0; the lock takes that for a try that never looked: no
+# count, no new try before its next wake; the password field stays). A
+# match clears it and the finger's count (deny=0, the same last two lines as
+# hyprnux-lock and hyprnux-lock-key: the password and the key clear both
+# too). The lock runs as the account: it counts only once the account's
+# file exists in that root folder.
+# The login makes it as root, 0660 and the account's, at the first sign-in
+# there or the first face it refuses (/var/lib: a reboot keeps it); before
+# that a refused face is not counted there, and the lock's own cap (5
+# refusals) applies.
+# pam_gaze has no dash and is neither sufficient nor optional: without the
+# module, the daemon, the camera or an enrolled face it fails,
+# and the stack ends with its code. No `local`: the lock does not run as
+# root. pam_gaze never sets PAM_AUTHTOK (the shipped Gaze config does not
+# unlock a keyring). account, password and session: as in hyprnux-lock.
+# See docs/hyprnux-login.md, "Security" (PAM).
+auth      requisite                  pam_faillock.so    preauth
+auth      requisite                  pam_faillock.so    preauth silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=5 unlock_time=0
+auth      [success=2 auth_err=bad default=die] pam_gaze.so
+auth      [default=die]              pam_faillock.so    authfail silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=5 unlock_time=0
+auth      requisite                  pam_deny.so
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=0
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=0
+
+account   required                   pam_unix.so
+password  required                   pam_deny.so
+session   required                   pam_deny.so

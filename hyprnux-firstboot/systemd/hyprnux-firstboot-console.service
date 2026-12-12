@@ -1,0 +1,45 @@
+# hyprnux-firstboot-console.service: the text front end, on tty1.
+#
+# The fallback of the greeter: when the login screen cannot show the wizard
+# (the greeter fails to start, or the engine does not answer), greetd fails
+# and its failure path starts this unit (greetd-firstboot.conf). The
+# assistant runs as root, in this one process, through the same state machine,
+# lock and gate as the engine's socket server, and asks the same questions in
+# plain text. When it ends well, hyprnux-firstboot-handover.service gives the
+# screen back to the login screen.
+#
+# No [Install] section: nothing starts it at boot, only the failure path of
+# greetd. No Restart=: a console that ends is over.
+
+[Unit]
+Description=Hyprnux first-boot assistant on the console
+# The condition keeps a configured machine safe: after `finish` the arming
+# flag is gone and no failure path can start a root console again.
+ConditionPathExists=/run/hyprnux-firstboot/armed
+# Conflicts= stops the login screen's daemon and the engine's service, so that
+# the console is the only front end. There is no relation to getty@tty1 at all,
+# on purpose: greetd's failure path also queues getty@tty1 (the login package's
+# OnFailure=), the two jobs are queued in an order no unit controls, and a
+# Conflicts= between them lets the later job cancel the earlier one, the console
+# never starting. The getty is kept off instead: getty-tty1-firstboot.conf makes
+# it skip itself while the machine is armed.
+Conflicts=greetd.service hyprnux-firstboot.service
+After=systemd-user-sessions.service
+OnSuccess=hyprnux-firstboot-handover.service
+
+[Service]
+Type=simple
+ExecStart=/usr/lib/hyprnux-firstboot/hyprnux-firstboot console
+StandardInput=tty
+StandardOutput=tty
+StandardError=journal
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+TTYVTDisallocate=yes
+# The assistant is typed passwords: no core dump. It runs the programs the
+# engine's service runs, so it keeps no more of that service's hardening than
+# these three settings.
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes

@@ -1,0 +1,14 @@
+#!/bin/sh
+# hyprnux-login: start-hyprland-session — the user's Hyprland session, as the
+# greeter, the auto-login ([initial_session]) and the agreety fallback start it.
+# greetd leaves the session's stdout and stderr on tty1, and Hyprland prints its
+# banner before it reads any config, so it showed on the console between the
+# login screen and the desktop. Its output goes to the journal
+# instead (journalctl --user -t hyprland), as GDM does for its sessions. stdin
+# stays the VT, so logind and the controlling terminal are unchanged.
+# Without the journal's socket the session starts as before, on the VT: a
+# missing journal never stops a login.
+if [ -S /run/systemd/journal/stdout ]; then
+    exec /usr/bin/systemd-cat --identifier=hyprland -- /usr/bin/start-hyprland "$@"
+fi
+exec /usr/bin/start-hyprland "$@"

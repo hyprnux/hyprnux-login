@@ -1,0 +1,105 @@
+{
+  "version": 1,
+  "edition": "community",
+  "users": {
+    "showList": true,
+    "rememberLast": true,
+    "uidMin": 1000,
+    "uidMax": 60000,
+    "avatars": {}
+  },
+  "keyboard": {
+    "layouts": [
+      {
+        "layout": "us",
+        "variant": ""
+      },
+      {
+        "layout": "fr",
+        "variant": ""
+      }
+    ],
+    "model": "",
+    "options": ""
+  },
+  "look": {
+    "theme": "dark",
+    "accentColor": null,
+    "background": {
+      "mode": "color",
+      "image": null,
+      "color": "#0F0F14"
+    },
+    "style": "sonoma"
+  },
+  "screen": {
+    "offAfter": 0
+  },
+  "sessions": [
+    {
+      "id": "relative",
+      "name": "Plasma (Wayland)",
+      "argv": [
+        "startplasma-wayland"
+      ],
+      "env": [
+        "XDG_SESSION_TYPE=wayland",
+        "XDG_SESSION_DESKTOP=relative"
+      ],
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "id": "extraenv",
+      "name": "Plasma (Wayland)",
+      "argv": [
+        "/usr/lib/plasma-dbus-run-session-if-needed",
+        "/usr/bin/startplasma-wayland"
+      ],
+      "env": [
+        "XDG_SESSION_TYPE=wayland",
+        "XDG_SESSION_DESKTOP=extraenv",
+        "LD_PRELOAD=/tmp/evil.so"
+      ],
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "id": "a;b",
+      "name": "Plasma (Wayland)",
+      "argv": [
+        "/usr/lib/plasma-dbus-run-session-if-needed",
+        "/usr/bin/startplasma-wayland"
+      ],
+      "env": [
+        "XDG_SESSION_TYPE=wayland",
+        "XDG_SESSION_DESKTOP=a;b"
+      ],
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "id": "subst",
+      "name": "Plasma (Wayland)",
+      "argv": [
+        "/usr/bin/startplasma-wayland",
+        "$(id)"
+      ],
+      "env": [
+        "XDG_SESSION_TYPE=wayland",
+        "XDG_SESSION_DESKTOP=subst"
+      ],
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    {
+      "id": "nonascii",
+      "name": "Plasma (Wayland)",
+      "argv": [
+        "/usr/bin/startplasma-wayland",
+        "café"
+      ],
+      "env": [
+        "XDG_SESSION_TYPE=wayland",
+        "XDG_SESSION_DESKTOP=nonascii"
+      ],
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  ]
+}

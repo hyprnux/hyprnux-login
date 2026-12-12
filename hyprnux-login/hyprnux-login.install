@@ -1,0 +1,24 @@
+# hyprnux-login: render the login screen's config again once a new
+# render-config is in place. greetd renders it only when it starts
+# (ExecStartPre) and hyprnux-login-render.path only when a source changes,
+# so after an update the login screen kept the config the old render-config
+# made, until the next boot. The same oneshot the path unit starts: it
+# rewrites /run/hyprnux-login and never restarts greetd. Skipped when systemd
+# is not running (pacstrap, arch-chroot: greetd renders at the first boot),
+# and it never fails the transaction. On the first install it does nothing:
+# the hook runs before pacman's sysusers and tmpfiles hooks have made the
+# user and /run/hyprnux-login, and greetd renders when it starts.
+
+_rerender() {
+    [ -d /run/systemd/system ] || return 0
+    systemctl start --no-block hyprnux-login-render.service >/dev/null 2>&1 || true
+}
+
+post_install() {
+    [ -d /run/hyprnux-login ] || return 0
+    _rerender
+}
+
+post_upgrade() {
+    _rerender
+}

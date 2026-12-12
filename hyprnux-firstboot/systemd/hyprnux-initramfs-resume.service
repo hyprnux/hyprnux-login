@@ -1,0 +1,22 @@
+# hyprnux-initramfs-resume.service: take up an initramfs update that did not end.
+#
+# hyprnux-initramfs.service writes /var/lib/hyprnux-firstboot/initramfs-stale
+# before it builds anything and removes it after the final comparison, so the
+# file is still there when a run failed or was cut (power, shutdown, a timeout).
+# At boot this unit starts the service again, and only then: a normal boot has
+# no such file, the condition is false and nothing happens, with no timer and
+# no polling.
+#
+# It starts the service and does not run the command itself, so that the state
+# of the update (`failed`, the journal identifier) is in one unit only.
+
+[Unit]
+Description=Hyprnux initramfs update left unfinished
+ConditionPathExists=/var/lib/hyprnux-firstboot/initramfs-stale
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/systemctl --no-block start hyprnux-initramfs.service
+
+[Install]
+WantedBy=multi-user.target

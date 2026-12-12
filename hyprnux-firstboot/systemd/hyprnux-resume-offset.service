@@ -1,0 +1,76 @@
+# hyprnux-resume-offset.service: keep the resume offset of the hibernation file
+# in the boot entries in step with the file.
+#
+# The entries of the boot menu carry `resume_offset=<N>`: where the hibernation
+# file (/swap/swapfile, on btrfs) starts on its device. The installer writes N
+# once, and N stops being true the day the file is made again or moved while it
+# is not in use: the entries then lead nowhere, systemd reports hibernation as
+# not available, and an image would not be found at the next start.
+#
+# At every boot the command reads N from btrfs and brings the two entries titled
+# Hyprnux and Hyprnux (fallback kernel) to it, and writes nothing else: the
+# kernel keeps the offset it started with, hibernation stays refused until the
+# next boot through one of the two entries (docs/4-behaviour.md, "The resume
+# offset"). It changes nothing when they already agree, and it does nothing at
+# all on a machine that was not started to resume, whose hibernation file is not
+# in use or whose resume device is not the device that holds the file.
+#
+# The conditions below are the cheap first look: the kernel command line has a
+# resume_offset word (the command looks again, for resume=), the file exists,
+# and rEFInd's configuration is in one of the two places the installer writes
+# it (the command refuses both). A machine started by another boot loader skips
+# the unit instead of failing it at every boot.
+# Only multi-user.target waits for this unit, at most TimeoutStartSec: WantedBy=
+# below gives it the implicit After= on the units it wants. A run that fails does
+# not stop the boot; it leaves one line on the journal under the identifier
+# hyprnux-resume-offset. No Restart= and no timer: the next boot tries again.
+
+[Unit]
+Description=Hyprnux resume offset of the hibernation file
+ConditionKernelCommandLine=resume_offset
+ConditionPathExists=/swap/swapfile
+# The two lines with | are triggering: the plain conditions must all hold, and at
+# least one of these. The copy at EFI/BOOT is not one: the command reads it only
+# beside the configuration of rEFInd's own folder.
+ConditionPathExists=|/boot/EFI/refind/refind.conf
+ConditionPathExists=|/efi/EFI/refind/refind.conf
+# The file is a swap area once swap.target is reached, and the boot partition,
+# where the entries are, is mounted by local-fs.target.
+After=swap.target local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hyprnux-firstboot/hyprnux-firstboot sync-resume-offset
+SyslogIdentifier=hyprnux-resume-offset
+# The bound of a run: one question to btrfs and a few flushes of a FAT volume.
+TimeoutStartSec=60
+# Hardening. The only files written are the rEFInd configuration and its two
+# side files, in the folder of rEFInd on the boot partition (a whole disk: also
+# the fallback folder BOOT) or on the machine's own ESP, whichever is mounted.
+# ProtectKernelTunables=yes makes /sys and /proc/sys read-only: the engine only
+# reads /proc/cmdline, /proc/swaps, /proc/self/mountinfo and /sys/power/resume,
+# and `btrfs inspect-internal map-swapfile` works through ioctls on the file. There
+# is no PrivateDevices=: the engine looks at the device node of the file system
+# that holds the file. CAP_SYS_ADMIN is the one capability `btrfs inspect-internal
+# map-swapfile` needs (the tree search); the rest is access of the owner, root.
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ReadWritePaths=-/boot/EFI/refind -/boot/EFI/BOOT -/efi/EFI/refind
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+CapabilityBoundingSet=CAP_SYS_ADMIN
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

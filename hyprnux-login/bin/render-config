@@ -1,0 +1,1560 @@
+#!/bin/bash
+# hyprnux-login: render-config — root, run by greetd.service's ExecStartPre
+# (and by hyprnux-login-render.service with --runtime on login.json changes).
+#
+# Reads /etc/hyprnux-login/login.json, validates every field on its own, and
+# writes /run/hyprnux-login/{greetd.toml,hyprland.lua,greeter.json,status.json,
+# face-users,finger-users,key-users}.
+# Never fails: on any doubt about a field, or the whole file, it falls back
+# to that field's (or the whole config's) safe default and keeps going.
+# See docs/hyprnux-login.md sections 7-8 for the contract this implements.
+#
+# No -e (unlike the repo's usual set -euo pipefail): a failing check here
+# is the normal, expected way most validators say "use the default", not
+# an error; main() runs under its own `set -e` instead (see the bottom),
+# so a genuinely unexpected failure there still falls back safely.
+set -uo pipefail
+
+log()   { echo "[render-config] $*"; }
+warn()  { echo "[render-config] warning: $*" >&2; }
+error() { echo "[render-config] error: $*" >&2; }
+
+RUN_DIR=/run/hyprnux-login
+LOGIN_JSON=/etc/hyprnux-login/login.json
+SHARE_DIR=/usr/share/hyprnux-login
+RUNTIME_ONLY=false
+
+# Avatars (contract: "What it may read", "greeter.json" and "What the
+# greeter must guarantee"): the greeter never reads AccountsService
+# itself — QML Image reads the whole file with no size cap, the folder can
+# hold symlinks, and the source can race a write mid-read. render-config is
+# root and runs once, before the greeter starts, so it is the only place
+# that can safely cap, sniff and copy these files.
+AVATARS_SRC_DIR=/var/lib/AccountsService/icons
+AVATAR_MAX_BYTES=1048576
+
+# The first-boot engine arms a machine with no account by writing this file
+# in its root-owned folder (docs/first-boot-wizard.md); the greeter then
+# talks to the engine's socket instead of showing the login.
+FIRSTBOOT_ARMED=/run/hyprnux-firstboot/armed
+FIRSTBOOT_SOCKET=/run/hyprnux-firstboot/wizard.sock
+
+# The auto-login gate's two places a disk key can sit outside crypttab: the
+# folders systemd-cryptsetup loads <volume>.key from by itself
+# when crypttab names no key (crypttab(5)), and the folder of the initramfs
+# images, whose files lsinitrd lists.
+CRYPTSETUP_KEY_DIRS=(/etc/cryptsetup-keys.d /run/cryptsetup-keys.d)
+BOOT_DIR=/boot
+# The seconds every lsinitrd run of that gate may take together. render-config
+# is greetd's ExecStartPre: systemd kills it after 90 s (TimeoutStartSec's
+# default), and greetd then starts again every ~91 s, never reaching its start
+# limit, so its getty fallback never comes. Past this budget the gate refuses
+# the auto-login and the login screen shows.
+INITRAMFS_BUDGET=30
+
+# The system keyboard, when login.json names none: systemd-localed's X11
+# file (`localectl set-x11-keymap`, the first-boot wizard), then the console
+# keymap. hyprnux-login-render.path watches both, so a change re-renders.
+X11_KEYBOARD=/etc/X11/xorg.conf.d/00-keyboard.conf
+VCONSOLE_CONF=/etc/vconsole.conf
+
+# The Hyprnux picture, which the backgrounds package installs: the
+# background when login.json says nothing about it. A fixed path, never read
+# from login.json or the environment, and checked like a chosen picture.
+DEFAULT_BACKGROUND=/usr/share/backgrounds/hyprnux/default.jpg
+
+# The desktop's panorama: on its first workspace the shell draws the picture
+# wider than the screen, by wallpaper.panoramic.overshoot percent, with its
+# left edge on the screen's. The login screen draws its picture the same way,
+# so signing in moves nothing, when the desktop fills or stretches the screen
+# with it (the login screen then crops or stretches it the same way). Read
+# from the shell's own defaults and its /etc tier, never from a home folder:
+# login.json's look.background.overshoot, which the admin writes, comes first.
+SHELL_DEFAULTS=/usr/share/hyprnux/shell/config/default.json
+SHELL_SYSTEM_CONFIG=/etc/hyprnux-shell/config.json
+SHELL_CONFIG_MAX_BYTES=1048576
+
+# The glass plugin loads only into the Hyprland, and with the libraries, it was
+# built with. Its package installs a witness next to it (`key=value` lines:
+# format=1, hyprland=<version>, hyprland-commit=<40 hex>, hyprland-tag=<tag>,
+# one soname=<library> per Hyprland library it links), and the same rule as the
+# desktop's (hyprnux-configs, lib/plugins.lua) runs here before the load line
+# is written. The greeter's Hyprland is /usr/bin/Hyprland, so its commit and its
+# release tag are read from the header the same package installs (GIT_COMMIT_HASH,
+# GIT_TAG): a file read, never a run. Nothing that cannot be read keeps the
+# plugin out.
+GLASS_PLUGIN=/usr/lib/hyprglass/hyprglass.so
+GLASS_STACK=/usr/lib/hyprglass/stack
+GLASS_STACK_MAX_BYTES=16384
+HYPRLAND_VERSION_H=/usr/include/hyprland/src/version.h
+HYPRLAND_VERSION_H_MAX_BYTES=65536
+# Where the dynamic linker finds a library on this system's packages.
+STACK_LIB_DIRS=(/usr/lib /usr/lib64 /lib /lib64)
+
+for arg in "$@"; do
+    case "$arg" in
+        --runtime) RUNTIME_ONLY=true ;;
+        *) warn "unknown argument: $arg" ;;
+    esac
+done
+
+# ---------------------------------------------------------------- helpers --
+
+# jget <jq filter> <default>: evaluates against $login_json, one value per
+# call. Any jq failure (bad type, syntax) yields the default.
+jget() {
+    # No -e here: it would make jq exit non-zero whenever the value is
+    # JSON false, which looked like "missing" and silently discarded
+    # every explicit `false` (e.g. users.showList: false never applied).
+    local filter="$1" default="$2" out
+    out=$(jq -r "$filter" <<<"$login_json" 2>/dev/null) || { echo "$default"; return; }
+    [[ "$out" == "null" ]] && { echo "$default"; return; }
+    echo "$out"
+}
+
+val_bool() { [[ "$1" == "true" || "$1" == "false" ]] && echo "$1" || echo "$2"; }
+
+# users.hidden (packages/hyprnux-login/docs/3-configuration.md, "Keys"): a
+# compact JSON array of account names the login screen leaves out of its
+# list. Only account-shaped names survive (same charset as autoLogin.user,
+# at most 32 characters), deduplicated, at most 1000; anything else, or a
+# value that isn't an array, is dropped.
+users_hidden_from_login_json() {
+    jq -c '[(.users.hidden // []) | if type == "array" then .[] else empty end
+             | select(type == "string" and length <= 32 and test("^[a-z_][a-z0-9_-]*\\$?$"))]
+           | unique | .[:1000]' <<<"$login_json" 2>/dev/null || echo '[]'
+}
+
+# auth.faceUsers / auth.fingerUsers / auth.keyUsers
+# (packages/hyprnux-login/docs/3-configuration.md, "Keys"): the accounts allowed
+# to sign in with their face, a finger or their security key, off
+# for everyone by default. Same names as users.hidden, and only accounts that exist with a uid
+# between UID_MIN and UID_MAX: root and system accounts never get in without
+# a password. One name per line, sorted.
+auth_users_from_login_json() {
+    local name uid
+    jq -r --arg k "$1" '[(.auth[$k] // []) | if type == "array" then .[] else empty end
+             | select(type == "string" and length <= 32 and test("^[a-z_][a-z0-9_-]*\\$?$"))]
+           | unique | .[:1000] | .[]' <<<"$login_json" 2>/dev/null |
+    while IFS= read -r name; do
+        uid=$(getent passwd -- "$name" 2>/dev/null | cut -d: -f3) || continue
+        if [[ "$uid" =~ ^[0-9]+$ ]] && (( uid >= uid_min_out && uid <= uid_max_out )); then
+            printf '%s\n' "$name"
+        fi
+    done
+    return 0
+}
+
+is_hidden_user() { jq -e --arg u "$1" 'index($u) != null' <<<"$users_hidden_json" >/dev/null 2>&1; }
+
+val_enum() {
+    local v="$1" default="$2"; shift 2
+    local o
+    for o in "$@"; do [[ "$v" == "$o" ]] && { echo "$v"; return; }; done
+    echo "$default"
+}
+
+val_hexcolor() { [[ "$1" =~ ^#[0-9A-Fa-f]{6}$ ]] && echo "$1" || echo "$2"; }
+
+val_username() {
+    [[ "$1" =~ ^[a-z_][a-z0-9_-]*\$?$ && ${#1} -le 32 ]] && echo "$1" || echo "$2"
+}
+
+# val_layout_charset <value> <default> <maxlen>: shared charset for
+# keyboard.layout/variant/model/options.
+val_layout_charset() {
+    local v="$1" default="$2" max="$3"
+    [[ ${#v} -le $max && "$v" =~ ^[A-Za-z0-9_,:+-]*$ ]] && echo "$v" || echo "$default"
+}
+
+val_int_range() {
+    local v="$1" min="$2" max="$3" default="$4"
+    [[ "$v" =~ ^-?[0-9]+$ ]] || { echo "$default"; return; }
+    (( v < min )) && v=$min
+    (( v > max )) && v=$max
+    echo "$v"
+}
+
+lua_quote() {
+    # Quotes an already-validated string as a Lua single-quoted literal.
+    # Belt-and-braces even though every caller has already restricted the
+    # charset: nothing from login.json reaches hyprland.lua unescaped.
+    local s="$1"
+    s=${s//\\/\\\\}
+    s=${s//\'/\\\'}
+    printf "'%s'" "$s"
+}
+
+keyboard_layouts_json() {
+    # One {layout, variant} object per entry, in kb_layout order, paired
+    # index-for-index with kb_variant's own comma list (contract,
+    # "greeter.json": the switcher needs 2+ distinct entries, never one
+    # entry holding the whole comma list).
+    local layouts="$1" variants="$2" i out lyt var
+    IFS=',' read -ra lyt <<<"$layouts"
+    IFS=',' read -ra var <<<"$variants"
+    out="[]"
+    for i in "${!lyt[@]}"; do
+        out=$(jq -cn --argjson acc "$out" --arg l "${lyt[$i]}" --arg v "${var[$i]:-}" \
+            '$acc + [{layout: $l, variant: $v}]')
+    done
+    echo "$out"
+}
+
+# login_text <path as a JSON array> <max chars> <multiline true|false>: a
+# JSON string for the greeter to show as plain text. Line and paragraph
+# breaks (\n, U+2028, U+2029) stay as \n in multiline text and become a
+# space otherwise, a tab becomes a space; then every other control character
+# and every format character (Unicode Cf: bidi overrides, zero-width and
+# invisible marks) is dropped, and the result is trimmed and cut to <max>
+# characters. Missing or not a string -> "".
+login_text() {
+    jq -c --argjson p "$1" --argjson max "$2" --argjson ml "$3" '
+        (try getpath($p) catch null) as $v
+        | (if ($v | type) == "string" then $v else "" end)
+        | gsub("\r\n?"; "\n")
+        | if $ml then gsub("\t"; " ") | gsub("[\\p{Zl}\\p{Zp}]"; "\n")
+          else gsub("[\n\t\\p{Zl}\\p{Zp}]+"; " ") end
+        | gsub("[\\p{Cf}\\x{0}-\\x{8}\\x{B}-\\x{1F}\\x{7F}-\\x{9F}]"; "")
+        | trim | .[:$max]' <<<"$login_json" 2>/dev/null || echo '""'
+}
+
+# val_language <value> <default>: "" (the system's language) or a language
+# tag such as fr, pt_BR or zh-Hant.
+val_language() {
+    [[ ${#1} -le 35 && "$1" =~ ^([a-z]{2,3}([_-][A-Za-z0-9]{2,8})*)?$ ]] && echo "$1" || echo "$2"
+}
+
+# checked_image <path> <folder> <max bytes>: prints the file's real path when
+# it resolves inside <folder>, is a regular file anyone can read, is a JPEG,
+# PNG or WebP by name, and is at most <max bytes>; prints nothing otherwise.
+checked_image() {
+    local real mode size
+    [[ -n "$1" ]] || return 0
+    real=$(readlink -f -- "$1" 2>/dev/null) || return 0
+    [[ "$real" == "$2"/* && -f "$real" && "$real" =~ \.(jpg|jpeg|png|webp)$ ]] || return 0
+    mode=$(stat -Lc '%a' -- "$real" 2>/dev/null) || return 0
+    (( 8#$mode & 04 )) || return 0
+    size=$(stat -Lc '%s' -- "$real" 2>/dev/null) || return 0
+    (( size <= $3 )) || return 0
+    echo "$real"
+}
+
+# background_set: whether login.json says anything about look.background, that
+# is a mode, an image or a colour that is neither null nor "". Absent, null,
+# {} or a value that is not an object says nothing.
+background_set() {
+    jq -e '(.look.background? // null) as $b
+           | ($b | type) == "object" and ([$b.mode, $b.image, $b.color] | any(. != null and . != ""))' \
+        <<<"$login_json" >/dev/null 2>&1
+}
+
+# trusted_json_file <path>: the file's JSON object, compact, when it is a
+# regular file (not a symlink) owned by root, neither group- nor
+# world-writable and at most SHELL_CONFIG_MAX_BYTES; {} otherwise, a missing
+# file included.
+trusted_json_file() {
+    local size owner mode
+    [[ -f "$1" && ! -L "$1" ]] || { echo '{}'; return 0; }
+    size=$(stat -c '%s' -- "$1" 2>/dev/null) || { echo '{}'; return 0; }
+    (( size <= SHELL_CONFIG_MAX_BYTES )) || { echo '{}'; return 0; }
+    owner=$(stat -c '%u' -- "$1" 2>/dev/null) || { echo '{}'; return 0; }
+    [[ "$owner" == "0" ]] || { echo '{}'; return 0; }
+    mode=$(stat -c '%a' -- "$1" 2>/dev/null) || { echo '{}'; return 0; }
+    (( 8#$mode & 0022 )) && { echo '{}'; return 0; }
+    jq -c 'if type == "object" then . else {} end' -- "$1" 2>/dev/null || echo '{}'
+}
+
+# background_framing: "<overshoot> <fill>", how the login screen draws its
+# picture, as the desktop does on its first workspace.
+# - fill: "stretch" when the shell's wallpaper.fillMode is "stretch" (the
+#   picture stretched to the frame, as the desktop does), "fill" otherwise
+#   (cropped: the login screen draws no other fill).
+# - overshoot: how much wider than the screen the picture is drawn, in percent
+#   of the screen's width. login.json's look.background.overshoot when it is a
+#   number, clamped to 0-100 and rounded to two decimals (the admin's word,
+#   whatever the desktop does). Otherwise from the shell: 0 when
+#   wallpaper.panoramic.enabled is false, null, 0 or "" (off for the shell) or
+#   wallpaper.fillMode is neither "fill" nor "stretch" (the desktop has no
+#   panorama then); else wallpaper.panoramic.overshoot, clamped and rounded
+#   the same way; a value that is not a number is the shell's default, 20.
+# The shell's defaults then its /etc tier, merged as the shell merges its
+# tiers (objects key by key, anything else replaces), and each key looked up
+# as the shell's Config.get does (a missing key takes the shell's default, an
+# explicit null stays null).
+#
+# The two files reach jq as files (--slurpfile), not as arguments: an
+# argument is at most 128 KiB (MAX_ARG_STRLEN), a file up to
+# SHELL_CONFIG_MAX_BYTES. Each must come through as exactly one JSON value
+# (`one`); none or several is an error, and an error is "20 fill" (login.json's
+# overshoot still applies).
+background_framing() {
+    local shell login
+    shell=$(jq -rn --slurpfile defaults <(trusted_json_file "$SHELL_DEFAULTS") \
+        --slurpfile system <(trusted_json_file "$SHELL_SYSTEM_CONFIG") '
+        def one: if length == 1 then .[0] else error("not one JSON value") end;
+        def lookup(path; fallback):
+            reduce path[] as $k ({v: ., ok: true};
+                if .ok and (.v | type) == "object" and (.v | has($k)) then {v: .v[$k], ok: true}
+                else {v: null, ok: false} end)
+            | if .ok then .v else fallback end;
+        (($defaults | one) * ($system | one))
+        | lookup(["wallpaper", "panoramic", "enabled"]; true) as $on
+        | lookup(["wallpaper", "fillMode"]; "fill") as $fill
+        | lookup(["wallpaper", "panoramic", "overshoot"]; 20) as $o
+        | (if $fill == "stretch" then "stretch" else "fill" end) as $f
+        | (if $on == false or $on == null or $on == 0 or $on == "" then 0
+           elif $fill != "fill" and $fill != "stretch" then 0
+           elif ($o | type) != "number" then 20
+           else ([[$o, 0] | max, 100] | min) * 100 | round / 100
+           end) as $ov
+        | "\($ov) \($f)"' 2>/dev/null) || shell="20 fill"
+    [[ "$shell" =~ ^[0-9]+(\.[0-9]+)?\ (fill|stretch)$ ]] || shell="20 fill"
+    login=$(jq -r 'try .look.background.overshoot catch null
+        | if type == "number" then ([[., 0] | max, 100] | min) * 100 | round / 100 else empty end' \
+        <<<"$login_json" 2>/dev/null) || login=""
+    if [[ "$login" =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+        echo "$login ${shell#* }"
+    else
+        echo "$shell"
+    fi
+}
+
+# first_boot_json: greeter.json's `firstBoot` object when the machine is
+# armed, else null. Read on its own, apart from login.json: an invalid
+# login.json never hides the wizard.
+first_boot_json() {
+    if [[ -f "$FIRSTBOOT_ARMED" && ! -L "$FIRSTBOOT_ARMED" ]]; then
+        jq -cn --arg socket "$FIRSTBOOT_SOCKET" '{socket: $socket}'
+    else
+        echo null
+    fi
+}
+
+json_str_or_null() {
+    # $1 empty -> JSON null, else a JSON string (jq -Rn keeps it well-formed
+    # regardless of what characters got past our own charset checks).
+    if [[ -z "$1" ]]; then echo "null"; else jq -Rn --arg s "$1" '$s'; fi
+}
+
+atomic_write() {
+    # atomic_write <path> <mode>: writes stdin to a temp file, then renames.
+    local path="$1" mode="$2" tmp
+    tmp="$(mktemp "${path}.XXXXXX")"
+    cat >"$tmp"
+    chmod "$mode" "$tmp"
+    chown root:root "$tmp" 2>/dev/null || true
+    mv -f "$tmp" "$path"
+}
+
+# ---------------------------------------------------------- login.json load --
+
+login_json_status="missing"
+login_json="{}"
+
+load_login_json() {
+    [[ -e "$LOGIN_JSON" ]] || return 0
+
+    if [[ ! -f "$LOGIN_JSON" ]]; then
+        login_json_status="ignored"; return 0
+    fi
+
+    local size owner mode
+    size=$(stat -c '%s' -- "$LOGIN_JSON" 2>/dev/null) || { login_json_status="ignored"; return 0; }
+    (( size > 65536 )) && { login_json_status="ignored"; return 0; }
+
+    owner=$(stat -c '%u' -- "$LOGIN_JSON" 2>/dev/null) || { login_json_status="ignored"; return 0; }
+    [[ "$owner" == "0" ]] || { login_json_status="ignored"; return 0; }
+
+    mode=$(stat -c '%a' -- "$LOGIN_JSON" 2>/dev/null) || { login_json_status="ignored"; return 0; }
+    # Group- or world-writable (020 or 002) is never trusted.
+    (( 8#$mode & 0022 )) && { login_json_status="ignored"; return 0; }
+
+    local content version
+    content=$(jq -c '.' -- "$LOGIN_JSON" 2>/dev/null) || { login_json_status="ignored"; return 0; }
+    [[ "$(jq -r 'type' <<<"$content" 2>/dev/null)" == "object" ]] || { login_json_status="ignored"; return 0; }
+    # version defaults to 1 (packages/hyprnux-login/docs/3-configuration.md,
+    # "Rules for the whole file"): the Settings page writes only the keys
+    # it edited, never this one, so a missing version must not be treated
+    # the same as a present, wrong one.
+    version=$(jq -r '.version // "1"' <<<"$content" 2>/dev/null)
+    [[ "$version" == "1" ]] || { login_json_status="ignored"; return 0; }
+
+    login_json="$content"
+    login_json_status="ok"
+}
+
+# ------------------------------------------------------------------ edition --
+
+detect_edition() {
+    local variant
+    variant=$(sed -n 's/^VARIANT_ID=//p' /etc/os-release /usr/lib/os-release 2>/dev/null | head -1)
+    variant=${variant//\"/}
+    case "$variant" in
+        pro|enterprise) echo "$variant" ;;
+        *) echo "community" ;;
+    esac
+}
+
+# ---------------------------------------------------------------- keyboard --
+
+# Every layout in a comma list must be in evdev.lst to accept the chain link;
+# otherwise the whole login.json keyboard block is skipped in favor of the
+# system chain (localectl, then vconsole, then "us").
+layouts_known() {
+    local list="$1" l
+    [[ -z "$list" ]] && return 1
+    [[ -r /usr/share/X11/xkb/rules/evdev.lst ]] || return 1
+    IFS=',' read -ra parts <<<"$list"
+    for l in "${parts[@]}"; do
+        grep -qE "^\s*! layout" /usr/share/X11/xkb/rules/evdev.lst || return 1
+        awk '/^! layout/{f=1;next}/^!/{f=0}f' /usr/share/X11/xkb/rules/evdev.lst \
+            | awk '{print $1}' | grep -qx -- "$l" || return 1
+    done
+    return 0
+}
+
+resolve_keyboard() {
+    local src_layout="$1" src_variant="$2" src_model="$3" src_options="$4"
+
+    if [[ -n "$src_layout" ]] && layouts_known "$src_layout"; then
+        kb_layout="$src_layout"; kb_variant="$src_variant"; kb_model="$src_model"; kb_options="$src_options"
+        keyboard_source="login.json"
+        return
+    fi
+
+    if [[ -r "$X11_KEYBOARD" ]]; then
+        local l v m o
+        l=$(sed -n 's/^\s*Option\s*"XkbLayout"\s*"\([^"]*\)".*/\1/p' "$X11_KEYBOARD" | head -1)
+        if [[ -n "$l" ]]; then
+            v=$(sed -n 's/^\s*Option\s*"XkbVariant"\s*"\([^"]*\)".*/\1/p' "$X11_KEYBOARD" | head -1)
+            m=$(sed -n 's/^\s*Option\s*"XkbModel"\s*"\([^"]*\)".*/\1/p' "$X11_KEYBOARD" | head -1)
+            o=$(sed -n 's/^\s*Option\s*"XkbOptions"\s*"\([^"]*\)".*/\1/p' "$X11_KEYBOARD" | head -1)
+            kb_layout="$l"; kb_variant="$v"; kb_model="$m"; kb_options="$o"
+            keyboard_source="localectl"
+            return
+        fi
+    fi
+
+    local keymap
+    keymap=$(sed -n 's/^\s*KEYMAP=//p' "$VCONSOLE_CONF" 2>/dev/null | head -1)
+    if [[ -n "$keymap" && -r /usr/share/systemd/kbd-model-map ]]; then
+        local mapped
+        mapped=$(awk -v km="$keymap" '$1==km{print $2; exit}' /usr/share/systemd/kbd-model-map)
+        if [[ -n "$mapped" ]]; then
+            kb_layout="$mapped"; kb_variant=""; kb_model=""; kb_options=""
+            keyboard_source="vconsole"
+            return
+        fi
+    fi
+
+    kb_layout="us"; kb_variant=""; kb_model=""; kb_options=""
+    keyboard_source="default"
+}
+
+# --------------------------------------------------------------- auto-login --
+
+# Reason strings are one lowercase-dash token, logged and put in status.json.
+autologin_active=false
+autologin_reason=""
+
+autologin_gate() {
+    local requested="$1" user="$2" edition="$3"
+
+    if [[ "$requested" != "true" ]]; then autologin_reason="disabled"; return; fi
+    if [[ "$edition" == "enterprise" ]]; then autologin_reason="enterprise-forbidden"; return; fi
+    if [[ -z "$user" ]]; then autologin_reason="no-user"; return; fi
+
+    if [[ -e /run/greetd.run ]]; then autologin_reason="not-first-boot"; return; fi
+    if [[ -e "$RUN_DIR/autologin-attempt" ]]; then autologin_reason="previous-attempt-marker"; return; fi
+
+    local uid_min=1000 uid_max=60000
+    uid_min=$(sed -n 's/^\s*UID_MIN\s\+//p' /etc/login.defs 2>/dev/null | head -1); uid_min=${uid_min:-1000}
+    uid_max=$(sed -n 's/^\s*UID_MAX\s\+//p' /etc/login.defs 2>/dev/null | head -1); uid_max=${uid_max:-60000}
+
+    local pwent uid shell
+    pwent=$(getent passwd "$user" 2>/dev/null) || { autologin_reason="no-such-account"; return; }
+    uid=$(cut -d: -f3 <<<"$pwent")
+    shell=$(cut -d: -f7 <<<"$pwent")
+    if (( uid < uid_min || uid > uid_max )); then autologin_reason="uid-out-of-range"; return; fi
+    grep -qxF "$shell" /etc/shells 2>/dev/null || { autologin_reason="shell-not-listed"; return; }
+    case "$(basename -- "$shell")" in
+        nologin|false) autologin_reason="no-valid-shell"; return ;;
+    esac
+
+    local shent pass lastchg maxage inactive expire
+    shent=$(getent shadow "$user" 2>/dev/null) || { autologin_reason="no-shadow-entry"; return; }
+    pass=$(cut -d: -f2 <<<"$shent")
+    lastchg=$(cut -d: -f3 <<<"$shent")
+    maxage=$(cut -d: -f5 <<<"$shent")
+    inactive=$(cut -d: -f7 <<<"$shent")
+    expire=$(cut -d: -f8 <<<"$shent")
+
+    [[ -z "$pass" ]] && { autologin_reason="empty-password"; return; }
+    [[ "$pass" == "!"* || "$pass" == "*"* ]] && { autologin_reason="locked-account"; return; }
+    [[ "$lastchg" == "0" ]] && { autologin_reason="password-must-change"; return; }
+
+    local today
+    today=$(( $(date +%s) / 86400 ))
+    if [[ -n "$expire" ]] && (( today > expire )); then autologin_reason="account-expired"; return; fi
+    if [[ -n "$maxage" && -n "$lastchg" ]]; then
+        local inactive_days=${inactive:-0}
+        [[ "$inactive_days" =~ ^[0-9]+$ ]] || inactive_days=0
+        if [[ "$maxage" =~ ^[0-9]+$ ]] && (( today > lastchg + maxage + inactive_days )); then
+            autologin_reason="password-expired"; return
+        fi
+    fi
+
+    if ! disk_requires_typed_secret; then
+        autologin_reason="disk-not-passphrase-gated"; return
+    fi
+
+    autologin_active=true
+    autologin_reason="ok"
+}
+
+# Every LUKS2 device backing / (and /home, if separate) must need a typed
+# secret at boot: no keyfile in crypttab, no <volume>.key in a folder
+# systemd-cryptsetup loads it from, no key in an initramfs image, no
+# rd.luks.key=/cryptkey= on the kernel command line, and every enrolled
+# token either systemd-tpm2 or systemd-fido2 with its own PIN required.
+# Anything unrecognised refuses.
+# See docs/hyprnux-login.md, "Auto-login gate" rule 5. Still to check on a
+# real systemd-cryptenroll enrolment: the field names tpm2-pin and
+# fido2-clientPin-required (the tests import hand-written tokens).
+disk_requires_typed_secret() {
+    command -v cryptsetup >/dev/null 2>&1 || return 1
+    command -v lsblk >/dev/null 2>&1 || return 1
+    command -v findmnt >/dev/null 2>&1 || return 1
+
+    # -v/--nofsroot: without it, a btrfs subvolume's SOURCE carries a
+    # trailing [/@subvol] the rest of this chain (lsblk, cryptsetup) can't
+    # parse, and it also defeats the /home-vs-/ dedupe below whenever both
+    # are subvolumes of the very same LUKS-mapped device.
+    local mounts=("/")
+    if [[ "$(findmnt -nvo SOURCE --target /home 2>/dev/null)" != "$(findmnt -nvo SOURCE --target / 2>/dev/null)" ]] \
+        && findmnt --target /home >/dev/null 2>&1; then
+        mounts+=("/home")
+    fi
+
+    local mnt src crypt_names=()
+    for mnt in "${mounts[@]}"; do
+        src=$(findmnt -nvo SOURCE --target "$mnt" 2>/dev/null) || return 1
+        local chain
+        chain=$(lsblk -pnso NAME,TYPE --list -s "$src" 2>/dev/null) || return 1
+        while read -r name type; do
+            [[ "$type" == "crypt" ]] && crypt_names+=("$name")
+        done <<<"$chain"
+    done
+
+    (( ${#crypt_names[@]} == 0 )) && return 1
+
+    local name status luks_type backing_device mapper_names=()
+    for name in "${crypt_names[@]}"; do
+        status=$(cryptsetup status "$name" 2>/dev/null) || return 1
+        luks_type=$(sed -n 's/^\s*type:\s*//p' <<<"$status" | head -1)
+        [[ "$luks_type" == "LUKS2" ]] || return 1
+        backing_device=$(sed -n 's/^\s*device:\s*//p' <<<"$status" | head -1)
+        [[ -n "$backing_device" ]] || return 1
+
+        local mapper_name entry
+        mapper_name=$(basename -- "$name")
+        mapper_names+=("$mapper_name")
+        volume_key_file_present "$mapper_name" "${CRYPTSETUP_KEY_DIRS[@]}" && return 1
+        for entry in /etc/crypttab /etc/crypttab.initramfs; do
+            [[ -r "$entry" ]] || continue
+            local keyfile
+            keyfile=$(awk -v n="$mapper_name" '$1==n{print $3}' "$entry" 2>/dev/null | head -1)
+            case "$keyfile" in
+                ""|-|none) ;;
+                *) return 1 ;;
+            esac
+        done
+
+        local dump
+        dump=$(cryptsetup luksDump --dump-json-metadata "$backing_device" 2>/dev/null) || return 1
+        jq -e 'type == "object"' <<<"$dump" >/dev/null 2>&1 || return 1
+
+        local token_count
+        token_count=$(jq -r '.tokens // {} | length' <<<"$dump" 2>/dev/null) || return 1
+        if (( token_count > 0 )); then
+            local ok
+            ok=$(jq -r '
+                [.tokens[]
+                 | ((.type == "systemd-tpm2" and .["tpm2-pin"] == true)
+                    or (.type == "systemd-fido2" and .["fido2-clientPin-required"] == true))
+                ] | all' <<<"$dump" 2>/dev/null)
+            [[ "$ok" == "true" ]] || return 1
+        fi
+    done
+
+    grep -qE '(^|[[:space:]])(rd\.luks\.key=|cryptkey=)' /proc/cmdline 2>/dev/null && return 1
+    initramfs_may_hold_key "$BOOT_DIR" "${mapper_names[@]}" && return 1
+
+    return 0
+}
+
+# volume_key_file_present NAME DIR...: 0 when a DIR holds NAME.key, the file
+# systemd-cryptsetup opens the volume NAME with when crypttab names no key. A
+# link counts, wherever it points.
+volume_key_file_present() {
+    local name=$1 dir
+    shift
+    for dir in "$@"; do
+        [[ -e "$dir/$name.key" || -L "$dir/$name.key" ]] && return 0
+    done
+    return 1
+}
+
+# initramfs_may_hold_key BOOT NAME...: 1 only when every initramfs image at
+# the top of BOOT (initramfs*.img, the ones the boot loader starts) is listed
+# in full by lsinitrd and none holds a key: no file under
+# etc/cryptsetup-keys.d/, no keyfile for a volume NAME in its etc/crypttab,
+# no rd.luks.key= or cryptkey= in its dracut command line. No image, no
+# lsinitrd, a listing cut (a failed exit, no "dracut cmdline:" line, the one
+# lsinitrd prints after the files) or a crypttab it cannot print count as a
+# key. lsinitrd names the files and never prints their content; the only file
+# read out of an image is its crypttab. The same reading as the first-boot
+# engine's (hyprnux-firstboot, src/initramfs.rs). Runs only on a machine whose
+# auto-login passed every other rule: lsinitrd unpacks each image's list. All
+# its lsinitrd runs share INITRAMFS_BUDGET seconds, each one stopped (then
+# killed 2 s later) when the budget ends; a budget spent counts as a key.
+initramfs_may_hold_key() {
+    local boot=$1 img listing verdict crypttab name keyfile found=0
+    local deadline=$((SECONDS + INITRAMFS_BUDGET)) left
+    shift
+    command -v lsinitrd >/dev/null 2>&1 || return 0
+    for img in "$boot"/initramfs*.img; do
+        [[ -f "$img" ]] || continue
+        found=1
+        left=$((deadline - SECONDS))
+        (( left > 0 )) || return 0
+        listing=$(timeout -k 2 "$left" lsinitrd "$img" 2>/dev/null) || return 0
+        verdict=$(awk '
+            $0 == "dracut cmdline:" { tail = 1; next }
+            tail { if ($0 ~ /(^|[[:space:]])(rd\.luks\.key=|cryptkey=)/) key = 1; next }
+            $0 ~ /(^|[[:space:]\/])etc\/cryptsetup-keys\.d\/[^[:space:]]/ { key = 1 }
+            {
+                entry = $0; sub(/ -> .*/, "", entry); sub(/[[:space:]]+$/, "", entry)
+                n = split(entry, word, /[[:space:]]+/); path = word[n]
+                sub(/^(\.\/|\/|squashfs-root\/|erofs-root\/)/, "", path)
+                if (path == "etc/crypttab") crypttab = 1
+            }
+            END { print (key ? "key" : !tail ? "cut" : crypttab ? "crypttab" : "clean") }
+        ' <<<"$listing")
+        case "$verdict" in
+            clean) ;;
+            crypttab)
+                left=$((deadline - SECONDS))
+                (( left > 0 )) || return 0
+                crypttab=$(timeout -k 2 "$left" lsinitrd "$img" etc/crypttab 2>/dev/null) || return 0
+                for name in "$@"; do
+                    keyfile=$(awk -v n="$name" '$1==n{print $3}' <<<"$crypttab" | head -1)
+                    case "$keyfile" in
+                        ""|-|none) ;;
+                        *) return 0 ;;
+                    esac
+                done
+                ;;
+            *) return 0 ;;
+        esac
+    done
+    (( found )) || return 0
+    return 1
+}
+
+# ------------------------------------------------------------------ avatars --
+
+is_png() {
+    [[ "$(head -c 8 -- "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" == "89504e470d0a1a0a" ]]
+}
+
+is_jpeg() {
+    [[ "$(head -c 3 -- "$1" 2>/dev/null | od -An -tx1 | tr -d ' \n')" == "ffd8ff" ]]
+}
+
+# avatar_candidates: account names worth checking for an avatar — the same
+# rule as the "User list" contract in docs/hyprnux-login.md, "greeter.json"
+# (uidMin/uidMax, a shell listed in /etc/shells, not
+# nologin/false/git-shell), so system and NSS-only accounts never get a
+# file under $RUN_DIR/avatars. Reads /etc/passwd directly, not getent, for
+# the same reason.
+avatar_candidates() {
+    local name _pw uid _gid _gecos _home shell base valid
+    while IFS=: read -r name _pw uid _gid _gecos _home shell; do
+        [[ "$uid" =~ ^[0-9]+$ ]] || continue
+        (( uid < uid_min_out || uid > uid_max_out )) && continue
+        grep -qxF -- "$shell" /etc/shells 2>/dev/null || continue
+        base=$(basename -- "$shell")
+        case "$base" in
+            nologin|false|git-shell) continue ;;
+        esac
+        # Belt-and-braces (contract): reuse the same charset check as every
+        # other username, even though it already came straight out of
+        # /etc/passwd. Refuses anything with '/' or a leading '.'.
+        valid=$(val_username "$name" "")
+        [[ -n "$valid" ]] || continue
+        # A hidden account is not in the list, so it gets no avatar either.
+        is_hidden_user "$valid" && continue
+        echo "$valid"
+    done < /etc/passwd
+}
+
+# render_avatar <user> <dest_dir>: on a valid PNG/JPEG source no larger than
+# AVATAR_MAX_BYTES, atomically places dest_dir/<user> (root:root 0644) and
+# echoes its final path. On any doubt it places nothing and echoes nothing.
+#
+# The source is never trusted directly: at most AVATAR_MAX_BYTES+1 bytes are
+# read into a temp file first (so an enormous "avatar" is never fully read
+# into memory or onto disk), and every check below — size, magic bytes — runs
+# against that COPY, never against $src again, closing the read/write race a
+# check-then-read of the original would leave open.
+render_avatar() {
+    local user="$1" dest_dir="$2" src="$AVATARS_SRC_DIR/$user" tmp size
+
+    [[ -e "$src" ]] || return 0
+    [[ ! -L "$src" ]] || return 0
+    [[ -f "$src" ]] || return 0
+
+    tmp=$(mktemp "$dest_dir/.${user}.XXXXXX") || return 0
+    head -c $((AVATAR_MAX_BYTES + 1)) -- "$src" >"$tmp" 2>/dev/null || { rm -f -- "$tmp"; return 0; }
+
+    size=$(stat -c '%s' -- "$tmp" 2>/dev/null) || { rm -f -- "$tmp"; return 0; }
+    if (( size > AVATAR_MAX_BYTES )); then rm -f -- "$tmp"; return 0; fi
+    if ! is_png "$tmp" && ! is_jpeg "$tmp"; then rm -f -- "$tmp"; return 0; fi
+
+    chmod 0644 "$tmp"
+    chown root:root "$tmp" 2>/dev/null || true
+    mv -f -- "$tmp" "$dest_dir/$user"
+    echo "$dest_dir/$user"
+}
+
+# build_avatars: rewrites $RUN_DIR/avatars/ from scratch every run, so an
+# account that stops being shown, or whose source avatar stops validating,
+# never leaves a stale file behind. Fills the global avatars_json (a compact
+# JSON object, account name -> exact "$RUN_DIR/avatars/<name>" path) with
+# only the accounts that got a valid copy — everyone else is simply absent,
+# never a null entry (contract: the greeter accepts a path only when it is
+# exactly "/run/hyprnux-login/avatars/" + the account name).
+#
+# Each file placed is its own atomic temp-then-rename (render_avatar); the
+# short window where the directory is being repopulated is safe because both
+# the greeter and greetd only ever read it once, at their own startup.
+build_avatars() {
+    local dest_dir="$RUN_DIR/avatars" user path
+
+    avatars_json="{}"
+    rm -rf -- "$dest_dir" 2>/dev/null || true
+    install -d -m0755 -o root -g root -- "$dest_dir" 2>/dev/null || return 0
+
+    # Only a root-owned source dir nobody but root can write: otherwise a file
+    # could be swapped for a link between the checks and the copy. Group
+    # write is fine when the group is root itself: AccountsService ships
+    # icons/ as 0775 root:root.
+    local src_owner src_group src_mode
+    src_owner=$(stat -c '%u' -- "$AVATARS_SRC_DIR" 2>/dev/null) || return 0
+    src_group=$(stat -c '%g' -- "$AVATARS_SRC_DIR" 2>/dev/null) || return 0
+    src_mode=$(stat -c '%a' -- "$AVATARS_SRC_DIR" 2>/dev/null) || return 0
+    [[ "$src_owner" == "0" && ! -L "$AVATARS_SRC_DIR" ]] || return 0
+    (( (8#$src_mode & 8#002) == 0 )) || return 0
+    (( (8#$src_mode & 8#020) == 0 )) || [[ "$src_group" == "0" ]] || return 0
+
+    while IFS= read -r user; do
+        [[ -z "$user" ]] && continue
+        path=$(render_avatar "$user" "$dest_dir")
+        [[ -n "$path" ]] || continue
+        avatars_json=$(jq -cn --argjson acc "$avatars_json" --arg u "$user" --arg p "$path" \
+            '$acc + {($u): $p}')
+    done < <(avatar_candidates)
+}
+
+# ----------------------------------------------------------------- sessions --
+
+# Session choice (docs/hyprnux-login.md, "Session choice"): with
+# sessions.allowChoice on, the other Wayland desktops installed system-wide
+# are frozen into greeter.json's `sessions`, and the greeter may launch
+# exactly one of those argv arrays. Everything a session may run is checked
+# here, by root: only root-owned files nobody else can write, from two fixed
+# folders, parsed with a strict subset of the Desktop Entry format.
+SESSION_DIRS=(/usr/local/share/wayland-sessions /usr/share/wayland-sessions)
+SESSION_BIN_DIRS=(/usr/local/bin /usr/bin)
+SESSION_MAX_FILES=32
+SESSION_MAX_ENTRIES=16
+SESSION_FILE_MAX=65536
+SESSION_ID_RE='^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+# Exec is split on spaces and never goes through a shell of ours, but
+# greetd joins the argv with spaces and runs it with /bin/sh -c: any
+# character a shell or the Desktop Entry quoting would treat specially
+# refuses the entry (# starts a comment there, [ ] a file-name pattern),
+# and so does every field code (%).
+# (A ] must come first in a bracket expression to be a character.)
+SESSION_EXEC_REFUSED=$'[]["\'\\\\$`;|&<>*?~(){}%#\t\n]'
+
+# The file name is printed with %q: a crafted name can't forge a log line.
+# On stderr: session_entry's stdout is the entry itself.
+session_skip() { log "session $(printf '%q' "$1") left out: $2" >&2; }
+
+# root_only_dir <absolute path>: / and every component down to the path are
+# real directories (no symlink), owned by root, with no group or other
+# write bit.
+root_only_dir() {
+    local path="$1" p="" part
+    local -a parts
+    [[ "$path" == /* && "$path" != *[[:cntrl:]]* ]] || return 1
+    root_only_component / || return 1
+    IFS=/ read -ra parts <<<"${path#/}"
+    for part in "${parts[@]}"; do
+        [[ -z "$part" ]] && continue
+        [[ "$part" == . || "$part" == .. ]] && return 1
+        p="$p/$part"
+        root_only_component "$p" || return 1
+    done
+}
+
+root_only_component() {
+    local owner mode
+    [[ -d "$1" && ! -L "$1" ]] || return 1
+    read -r owner mode < <(stat -c '%u %a' -- "$1" 2>/dev/null) || return 1
+    [[ "$owner" == 0 ]] && (( (8#$mode & 8#022) == 0 ))
+}
+
+# session_exec_path <name>: the real path of a program a session may run,
+# or nothing. An absolute name is used as is, a bare name is looked up in
+# /usr/local/bin then /usr/bin only (the first that has it decides, with no
+# fallback), and anything else is refused. The real file must be a regular
+# executable owned by root, with no group or other write bit, in a
+# root-only folder.
+session_exec_path() {
+    local name="$1" cand="" d real owner mode
+    if [[ "$name" == /* ]]; then
+        cand="$name"
+    elif [[ -n "$name" && "$name" != */* ]]; then
+        for d in "${SESSION_BIN_DIRS[@]}"; do
+            [[ -e "$d/$name" || -L "$d/$name" ]] && { cand="$d/$name"; break; }
+        done
+    fi
+    [[ -n "$cand" ]] || return 1
+    real=$(realpath -e -- "$cand" 2>/dev/null) || return 1
+    # The real path is what the argv carries, so it meets the Exec rule too.
+    [[ "$real" == /* && "$real" =~ ^[[:print:]]+$ && "$real" != *[[:space:]]* && ! "$real" =~ $SESSION_EXEC_REFUSED ]] || return 1
+    [[ -f "$real" && -x "$real" ]] || return 1
+    read -r owner mode < <(stat -c '%u %a' -- "$real" 2>/dev/null) || return 1
+    [[ "$owner" == 0 ]] && (( (8#$mode & 8#022) == 0 )) || return 1
+    root_only_dir "$(dirname -- "$real")" || return 1
+    echo "$real"
+}
+
+# The language session names are shown in: login.json's language, else the
+# system's message language (what the greeter itself falls back to).
+session_language() {
+    local lang="$login_language" var
+    if [[ -z "$lang" && -r /etc/locale.conf ]]; then
+        for var in LANGUAGE LC_ALL LC_MESSAGES LANG; do
+            lang=$(sed -n "s/^${var}=//p" /etc/locale.conf 2>/dev/null | head -1)
+            lang=${lang//\"/}; lang=${lang//\'/}; lang=${lang%%:*}; lang=${lang%%.*}; lang=${lang%%@*}
+            [[ "$lang" != C && "$lang" != POSIX ]] || lang=""
+            lang=$(val_language "$lang" "")
+            [[ -n "$lang" ]] && break
+        done
+    fi
+    val_language "$lang" ""
+}
+
+# session_entry <file> <id> <private dir>: prints the entry as one compact
+# JSON object, or logs why it is left out and prints nothing.
+session_entry() {
+    local file="$1" id="$2" priv="$3" copy fd owner mode size kind
+    copy="$priv/$id.desktop"
+
+    [[ ! -L "$file" ]] || { session_skip "$file" "a symlink"; return; }
+    # Before the open, so a FIFO or a device never blocks it.
+    [[ -f "$file" ]] || { session_skip "$file" "not a regular file"; return; }
+    # One open; every check below is on that open file or on the copy made
+    # from it, never on the path again.
+    # The braces keep the 2>/dev/null to this open: on a bare exec it would
+    # silence this shell's stderr for good.
+    { exec {fd}<"$file"; } 2>/dev/null || { session_skip "$file" "unreadable"; return; }
+    read -r owner mode size kind < <(stat -Lc '%u %a %s %F' -- "/proc/self/fd/$fd" 2>/dev/null)
+    if [[ "$kind" != regular* ]]; then
+        exec {fd}<&-; session_skip "$file" "not a regular file"; return
+    fi
+    if [[ "$owner" != 0 ]] || (( (8#$mode & 8#022) != 0 )); then
+        exec {fd}<&-; session_skip "$file" "not root-only (owner $owner, mode $mode)"; return
+    fi
+    if (( size > SESSION_FILE_MAX )); then
+        exec {fd}<&-; session_skip "$file" "larger than 64 KiB"; return
+    fi
+    head -c $((SESSION_FILE_MAX + 1)) <&"$fd" >"$copy" 2>/dev/null
+    exec {fd}<&-
+    size=$(stat -c '%s' -- "$copy" 2>/dev/null) || size=$((SESSION_FILE_MAX + 1))
+    (( size <= SESSION_FILE_MAX )) || { session_skip "$file" "larger than 64 KiB"; return; }
+    iconv -f UTF-8 -t UTF-8 -- "$copy" >/dev/null 2>&1 || { session_skip "$file" "not UTF-8"; return; }
+    [[ "$(tr -dc '\000' <"$copy" | wc -c)" == 0 ]] || { session_skip "$file" "holds a NUL byte"; return; }
+
+    local sha keys
+    sha=$(sha256sum -- "$copy" | cut -d' ' -f1)
+    # Only the [Desktop Entry] group, only the keys used below; a second
+    # [Desktop Entry] group or a key given twice refuses the file.
+    keys=$(jq -Rsc '
+        split("\n") | map(sub("\r$"; ""))
+        | reduce .[] as $l ({g: null, seen: false, dup: false, k: {}};
+            if ($l | test("^[ \t]*(#|$)")) then .
+            elif ($l | test("^\\[[^\\[\\]]*\\]$")) then
+                ($l[1:-1]) as $name
+                | (if $name == "Desktop Entry" then (if .seen then .dup = true else .seen = true end) else . end)
+                | .g = $name
+            elif .g == "Desktop Entry" then
+                (($l | capture("^(?<k>[A-Za-z0-9-]+(\\[[A-Za-z0-9_@.-]+\\])?)[ \t]*=[ \t]*(?<v>.*)$")) // null) as $m
+                | if $m == null then .
+                  elif ($m.k | test("^(Type|Name|Name\\[[^\\]]+\\]|Exec|TryExec|DesktopNames|Hidden|NoDisplay)$") | not) then .
+                  elif (.k | has($m.k)) then .dup = true
+                  else .k[$m.k] = $m.v end
+            else . end)
+        | if .dup or (.seen | not) then null else .k end' <"$copy" 2>/dev/null)
+    [[ -n "$keys" && "$keys" != null ]] || { session_skip "$file" "no single [Desktop Entry] group, or a key given twice"; return; }
+
+    local type hidden nodisplay exec tryexec desktop_names
+    type=$(jq -r '.Type // ""' <<<"$keys")
+    hidden=$(jq -r '.Hidden // ""' <<<"$keys")
+    nodisplay=$(jq -r '.NoDisplay // ""' <<<"$keys")
+    exec=$(jq -r '.Exec // ""' <<<"$keys")
+    tryexec=$(jq -r '.TryExec // ""' <<<"$keys")
+    desktop_names=$(jq -r '.DesktopNames // ""' <<<"$keys")
+
+    [[ -z "$type" || "$type" == Application ]] || { session_skip "$file" "Type is not Application"; return; }
+    [[ "$hidden" != true && "$nodisplay" != true ]] || { session_skip "$file" "hidden"; return; }
+
+    if [[ -n "$tryexec" ]]; then
+        if [[ "$tryexec" =~ $SESSION_EXEC_REFUSED || "$tryexec" == *[[:space:][:cntrl:]]* ]] \
+            || ! session_exec_path "$tryexec" >/dev/null; then
+            session_skip "$file" "TryExec is not an installed, root-only program"; return
+        fi
+    fi
+
+    local -a words argv
+    # Printable ASCII only (LC_ALL=C here): the greeter checks each word the
+    # same way, so nothing listed here is dropped there.
+    if [[ -z "$exec" || ${#exec} -gt 4096 || "$exec" =~ $SESSION_EXEC_REFUSED || ! "$exec" =~ ^[[:print:]]+$ ]]; then
+        session_skip "$file" "Exec is empty, too long, or holds a refused or non-ASCII character"; return
+    fi
+    IFS=' ' read -ra words <<<"$exec"
+    if (( ${#words[@]} == 0 || ${#words[@]} > 32 )); then
+        session_skip "$file" "Exec has no word or more than 32"; return
+    fi
+    local program
+    program=$(session_exec_path "${words[0]}") || { session_skip "$file" "its program is not an installed, root-only program"; return; }
+    argv=("$program" "${words[@]:1}")
+
+    local builtin
+    builtin=$(realpath -e /usr/bin/start-hyprland 2>/dev/null || echo /usr/bin/start-hyprland)
+    if (( ${#argv[@]} == 1 )) && [[ "${argv[0]}" == /usr/bin/start-hyprland || "${argv[0]}" == "$builtin" ]]; then
+        session_skip "$file" "the built-in Hyprnux session already starts it"; return
+    fi
+
+    local lang ll cc mod name_json
+    lang=$(session_language); lang=${lang//-/_}
+    ll=${lang%%_*}
+    # Name[ll_CC], then Name[ll], then Name; cleaned like every login text.
+    name_json=$(jq -c --arg lang "$lang" --arg ll "$ll" '
+        ([(if $lang != "" then .["Name[" + $lang + "]"] else null end),
+          (if $ll != "" then .["Name[" + $ll + "]"] else null end),
+          .Name] | map(select(type == "string" and . != "")) | .[0] // "")
+        | gsub("[\t\\p{Zl}\\p{Zp}]+"; " ")
+        | gsub("[\\p{Cf}\\x{0}-\\x{8}\\x{A}-\\x{1F}\\x{7F}-\\x{9F}]"; "")
+        | trim | .[:64] | trim' <<<"$keys" 2>/dev/null) || name_json='""'
+    [[ "$name_json" != '""' ]] || { session_skip "$file" "no name"; return; }
+
+    local current_desktop=""
+    current_desktop=$(tr ';' '\n' <<<"$desktop_names" | sed '/^$/d' | paste -sd: -)
+    if [[ -n "$current_desktop" && ! "$current_desktop" =~ ^[A-Za-z0-9_:-]+$ ]]; then
+        log "session $(printf '%q' "$file"): DesktopNames holds a refused character, XDG_CURRENT_DESKTOP is not set" >&2
+        current_desktop=""
+    fi
+
+    # Through NUL-separated stdin, never jq's command line: an argument such
+    # as --windowing=gbm would be read as a jq option there.
+    local argv_json
+    argv_json=$(printf '%s\0' "${argv[@]}" | jq -Rsc 'split("\u0000") | .[:-1]') || return
+    jq -cn --arg id "$id" --argjson name "$name_json" --arg sha "$sha" --arg cd "$current_desktop" \
+        --argjson argv "$argv_json" '{ id: $id, name: $name, argv: $argv,
+                  env: (["XDG_SESSION_TYPE=wayland"]
+                        + (if $cd != "" then ["XDG_CURRENT_DESKTOP=" + $cd] else [] end)
+                        + ["XDG_SESSION_DESKTOP=" + $id]),
+                  sha256: $sha }'
+}
+
+# build_sessions: fills the global sessions_json with the frozen list (a
+# compact JSON array, possibly empty). An id belongs to the first folder
+# that has its file, whatever happens to that file next (XDG order): a
+# /usr/local entry that is hidden or refused masks the /usr one. At most 32
+# files are read (/usr/local by name, then /usr by name) and 16 entries
+# kept (by name, then id); whatever is dropped is logged.
+build_sessions() {
+    # Every character class below means ASCII, and every length bytes, in
+    # any locale: the service inherits the system's (fr_FR.UTF-8, say),
+    # where [A-Za-z] also matches letters like é.
+    local LC_ALL=C
+    sessions_json='[]'
+    local priv dir file id read_count=0 entries="" entry
+    local -A claimed=()
+    # Another render may be running (greetd's and the path unit's): only a
+    # folder left by a run that died long ago is removed.
+    find "$RUN_DIR" -maxdepth 1 -name '.sessions.*' -mmin +10 -exec rm -rf -- {} + 2>/dev/null || true
+    priv=$(mktemp -d "$RUN_DIR/.sessions.XXXXXX") || return 0
+
+    for dir in "${SESSION_DIRS[@]}"; do
+        [[ -e "$dir" || -L "$dir" ]] || continue
+        if ! root_only_dir "$dir"; then
+            log "session folder $dir left out: not a root-only folder"
+            continue
+        fi
+        local -a files=()
+        mapfile -d '' files < <(find "$dir" -mindepth 1 -maxdepth 1 -name '*.desktop' -print0 2>/dev/null | LC_ALL=C sort -z)
+        for file in "${files[@]}"; do
+            # Parameter expansion, not $(basename): a command substitution
+            # would drop a trailing newline from the name.
+            id=${file##*/}; id=${id%.desktop}
+            if [[ ! "$id" =~ $SESSION_ID_RE || "$id" == *..* || "$id" == hyprnux || "$id" == default ]]; then
+                session_skip "$file" "not a valid session id"; continue
+            fi
+            if [[ -n "${claimed[$id]:-}" ]]; then
+                session_skip "$file" "masked by ${claimed[$id]}"; continue
+            fi
+            claimed[$id]="$file"
+            if (( read_count >= SESSION_MAX_FILES )); then
+                session_skip "$file" "more than $SESSION_MAX_FILES session files"; continue
+            fi
+            read_count=$((read_count + 1))
+            entry=$(session_entry "$file" "$id" "$priv")
+            [[ -n "$entry" ]] && entries+="$entry"$'\n'
+        done
+    done
+    rm -rf -- "$priv"
+
+    sessions_json=$(jq -sc 'sort_by(.name, .id)' <<<"$entries") || { sessions_json='[]'; return 0; }
+    local dropped
+    dropped=$(jq -r --argjson max "$SESSION_MAX_ENTRIES" '.[$max:][] | .id' <<<"$sessions_json")
+    [[ -n "$dropped" ]] && log "sessions left out (more than $SESSION_MAX_ENTRIES): $(paste -sd' ' <<<"$dropped")"
+    sessions_json=$(jq -c --argjson max "$SESSION_MAX_ENTRIES" '.[:$max]' <<<"$sessions_json")
+}
+
+# ------------------------------------------------------------------- write --
+
+write_greeter_json() {
+    jq -n \
+        --argjson version 1 \
+        --arg edition "$edition" \
+        --argjson usersShowList "$users_show_list" \
+        --argjson usersRememberLast "$users_remember_last" \
+        --argjson uidMin "$uid_min_out" \
+        --argjson uidMax "$uid_max_out" \
+        --argjson usersAvatars "$avatars_json" \
+        --argjson usersHidden "${users_hidden_json:-[]}" \
+        --argjson kbLayouts "$(keyboard_layouts_json "$kb_layout" "$kb_variant")" \
+        --arg kbModel "$kb_model" --arg kbOptions "$kb_options" \
+        --arg theme "$look_theme" \
+        --arg style "$look_style" \
+        --argjson accentColor "$(json_str_or_null "$look_accent")" \
+        --arg bgMode "$look_bg_mode" \
+        --argjson bgImage "$(json_str_or_null "$look_bg_image")" \
+        --arg bgColor "$look_bg_color" \
+        --argjson bgOvershoot "$look_bg_overshoot" \
+        --arg bgFill "$look_bg_fill" \
+        --argjson offAfter "$screen_off_after" \
+        --argjson ambientAfter "$screen_ambient_after" \
+        --arg card "$screen_card" \
+        --argjson numlock "$keyboard_numlock" \
+        --argjson message "$look_message_json" \
+        --argjson showHostname "$look_show_hostname" \
+        --arg clockFormat "$look_clock_format" \
+        --argjson clockShowDate "$look_clock_show_date" \
+        --arg logoMode "$look_logo_mode" \
+        --argjson logoImage "$(json_str_or_null "$look_logo_image")" \
+        --argjson glass "$look_glass" \
+        --argjson legalEnabled "$legal_enabled" \
+        --argjson legalTitle "$legal_title_json" \
+        --argjson legalText "$legal_text_json" \
+        --arg osk "$a11y_osk" \
+        --argjson reduceMotion "$a11y_reduce_motion" \
+        --argjson highContrast "$a11y_high_contrast" \
+        --argjson showButtons "$power_show_buttons" \
+        --arg language "$login_language" \
+        --argjson sessions "$sessions_out" \
+        --argjson firstBoot "$(first_boot_json)" \
+        '{
+            version: $version,
+            edition: $edition,
+            users: { showList: $usersShowList, rememberLast: $usersRememberLast, uidMin: $uidMin, uidMax: $uidMax, avatars: $usersAvatars, hidden: $usersHidden },
+            keyboard: { layouts: $kbLayouts, model: $kbModel, options: $kbOptions, numlock: $numlock },
+            look: { theme: $theme, style: $style, accentColor: $accentColor,
+                     background: { mode: $bgMode, image: $bgImage, color: $bgColor, overshoot: $bgOvershoot, fill: $bgFill },
+                     message: $message, showHostname: $showHostname,
+                     clock: { format: $clockFormat, showDate: $clockShowDate },
+                     logo: { mode: $logoMode, image: $logoImage },
+                     glass: $glass },
+            legal: { enabled: $legalEnabled, title: $legalTitle, text: $legalText },
+            a11y: { onScreenKeyboard: $osk, reduceMotion: $reduceMotion, highContrast: $highContrast },
+            screen: { offAfter: $offAfter, ambientAfter: $ambientAfter, card: $card },
+            power: { showButtons: $showButtons },
+            language: $language
+        } + (if $sessions == null then {} else { sessions: $sessions } end)
+          + (if $firstBoot == null then {} else { firstBoot: $firstBoot } end)' | atomic_write "$RUN_DIR/greeter.json" 0644
+}
+
+# ------------------------------------------------------------ glass plugin --
+
+# The verdict on the glass plugin, for hyprland.lua and status.json's `glass`.
+# reason, one lowercase-dash token: ok (the plugin fits, or its own guard decides:
+# see glass_stack_verdict), unchecked (loaded as before: no witness, an unusable
+# one, or no commit to compare), disabled (look.glass is off), plugin-missing,
+# hyprland-changed, library-missing. The last two come with a sentence in
+# glass_detail and keep the plugin out; an ok that rests on the plugin's own
+# guard comes with one too, and loads it.
+glass_active=false
+glass_reason="disabled"
+glass_detail=""
+stack_sonames=()
+
+# regular_file_within <path> <max bytes>: succeeds for a readable regular file
+# (not a link) of at most that size.
+regular_file_within() {
+    local size
+    [[ -f "$1" && ! -L "$1" && -r "$1" ]] || return 1
+    size=$(stat -c '%s' -- "$1" 2>/dev/null) || return 1
+    [[ "$size" =~ ^[0-9]+$ ]] && (( size <= $2 ))
+}
+
+# hyprland_header_read: reads the header of the Hyprland package into
+# header_commit (the 40 hex digits, lowercase, of GIT_COMMIT_HASH) and
+# header_tag (GIT_TAG: 1 to 64 characters of [A-Za-z0-9._+-]); header_tag_read
+# is true only when a GIT_TAG line of that shape was read, so a missing, empty
+# or odd one is not read. The first line of each name that has the shape counts.
+# Fails when the file is not a readable regular file of a sane size, with both
+# left empty.
+hyprland_header_read() {
+    local line re_commit='^#define[[:space:]]+GIT_COMMIT_HASH[[:space:]]+"([0-9a-fA-F]{40})"[[:space:]]*$'
+    local re_tag='^#define[[:space:]]+GIT_TAG[[:space:]]+"([A-Za-z0-9._+-]{1,64})"[[:space:]]*$'
+    header_commit=""; header_tag=""; header_tag_read=false
+    regular_file_within "$HYPRLAND_VERSION_H" "$HYPRLAND_VERSION_H_MAX_BYTES" || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        if [[ -z "$header_commit" && "$line" =~ $re_commit ]]; then
+            header_commit=${BASH_REMATCH[1],,}
+        elif [[ "$header_tag_read" != "true" && "$line" =~ $re_tag ]]; then
+            header_tag=${BASH_REMATCH[1]}
+            header_tag_read=true
+        fi
+    done <"$HYPRLAND_VERSION_H"
+    return 0
+}
+
+# release_line <tag>: prints "<major>.<minor>" for an exact release tag
+# v<major>.<minor>.<patch> (digits only, at most nine each), fails for any other
+# text, a git describe such as v0.57.2-12-gabc1234 included. The reading of
+# lib/plugins.lua and of the plugin's own guard (hyprland_identity.hpp).
+release_line() {
+    local re='^v([0-9]{1,9})\.([0-9]{1,9})\.([0-9]{1,9})$'
+    [[ "$1" =~ $re ]] || return 1
+    printf '%d.%d\n' "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]}))"
+}
+
+# stack_witness_read: parses the plugin's witness into stack_hyprland,
+# stack_commit, stack_tag and stack_sonames. Fails, and so keeps nothing out, unless it is
+# a regular file of a sane size, format=1, with a commit of 40 hex digits. A
+# soname that is not a bare file name is left out, never looked up.
+stack_witness_read() {
+    local line key value format="" re_line='^([A-Za-z0-9-]+)=(.*)$'
+    stack_hyprland=""; stack_commit=""; stack_tag=""; stack_sonames=()
+    regular_file_within "$GLASS_STACK" "$GLASS_STACK_MAX_BYTES" || return 1
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        line=${line%$'\r'}
+        [[ "$line" =~ $re_line ]] || continue
+        key=${BASH_REMATCH[1]}
+        value=${BASH_REMATCH[2]}
+        value=${value#"${value%%[![:space:]]*}"}
+        value=${value%"${value##*[![:space:]]}"}
+        case "$key" in
+            format) format=$value ;;
+            hyprland) stack_hyprland=$value ;;
+            hyprland-commit) stack_commit=${value,,} ;;
+            hyprland-tag) stack_tag=$value ;;
+            soname)
+                if [[ "$value" =~ ^[A-Za-z0-9._+-]+$ && "$value" != . && "$value" != .. ]]; then
+                    stack_sonames+=("$value")
+                fi
+                ;;
+        esac
+    done <"$GLASS_STACK"
+    [[ "$format" == "1" ]] || return 1
+    [[ "$stack_commit" =~ ^[0-9a-f]{40}$ ]]
+}
+
+# glass_stack_verdict: prints "<reason>" or "<reason><TAB><detail>" for the
+# plugin as installed. Run in a command substitution by decide_glass, so that
+# an error in here is only an empty verdict.
+#
+# The same commit fits. Another commit fits when the plugin's own guard
+# (hyprland_identity.hpp, compare) accepts it, which this check leaves to the
+# guard: the witness's tag and the header's are exact releases of the same
+# <major>.<minor> line (detail says "delegated"), or the witness names no tag
+# (missing, empty or blank: "unchecked tag"), or the header's tag cannot be read
+# (missing, empty or odd: "unchecked line"): an unread fact never makes this
+# check stricter than the guard. Another line is left out. So is a tag that was
+# read and is not an exact release, the witness's or the header's: the guard then
+# compares the two commits, finds them different and only pauses the plugin.
+# A missing library leaves the plugin out in every case.
+glass_stack_verdict() {
+    local soname dir found built list note="" built_line="" header_line="" refuse=false missing=()
+    if ! stack_witness_read; then printf 'unchecked\n'; return 0; fi
+    built=$stack_hyprland
+    [[ "$built" =~ ^[0-9A-Za-z._+:~-]{1,64}$ ]] || built="?"
+
+    hyprland_header_read || :
+    if [[ -n "$header_commit" && "$header_commit" != "$stack_commit" ]]; then
+        built_line=$(release_line "$stack_tag") || built_line=""
+        if [[ -z "$stack_tag" ]]; then
+            printf -v note "built for Hyprland %s (commit %s), this one is commit %s and the witness names no Hyprland tag (unchecked tag): the plugin's own guard decides" \
+                "$built" "${stack_commit:0:12}" "${header_commit:0:12}"
+        elif [[ -z "$built_line" ]]; then
+            refuse=true
+        elif [[ "$header_tag_read" != "true" ]]; then
+            printf -v note "built for Hyprland %s (commit %s), this one is commit %s and its release line cannot be read (unchecked line): the plugin's own guard decides" \
+                "$built" "${stack_commit:0:12}" "${header_commit:0:12}"
+        else
+            header_line=$(release_line "$header_tag") || header_line=""
+            if [[ -n "$header_line" && "$header_line" == "$built_line" ]]; then
+                printf -v note "same release line %s, built for Hyprland %s (commit %s), this one is commit %s: the plugin's own guard decides (delegated)" \
+                    "$built_line" "$built" "${stack_commit:0:12}" "${header_commit:0:12}"
+            else
+                refuse=true
+            fi
+        fi
+        if [[ "$refuse" == "true" ]]; then
+            printf 'hyprland-changed\tbuilt for Hyprland %s (commit %s), not this one (commit %s)\n' \
+                "$built" "${stack_commit:0:12}" "${header_commit:0:12}"
+            return 0
+        fi
+    fi
+
+    for soname in "${stack_sonames[@]}"; do
+        found=false
+        for dir in "${STACK_LIB_DIRS[@]}"; do
+            if [[ -f "$dir/$soname" ]]; then found=true; break; fi
+        done
+        if [[ "$found" != "true" ]]; then missing+=("$soname"); fi
+    done
+    if (( ${#missing[@]} > 0 )); then
+        printf -v list '%s, ' "${missing[@]}"
+        printf 'library-missing\tneeds %s which is not installed (built for Hyprland %s)\n' "${list%, }" "$built"
+        return 0
+    fi
+
+    if [[ -z "$header_commit" ]]; then
+        printf 'unchecked\n'
+    elif [[ -n "$note" ]]; then
+        printf 'ok\t%s\n' "$note"
+    else
+        printf 'ok\n'
+    fi
+    return 0
+}
+
+# decide_glass: whether hyprland.lua loads the plugin. look.glass on, the plugin
+# installed, and the check above does not say it was built for another
+# Hyprland line or with libraries that are gone. Never fails: whatever the check
+# cannot tell leaves the plugin in, as before it existed.
+decide_glass() {
+    local verdict="" reason detail=""
+    glass_active=false
+    glass_detail=""
+    if [[ "$look_glass" != "true" ]]; then glass_reason="disabled"; return 0; fi
+    if [[ ! -f "$GLASS_PLUGIN" ]]; then glass_reason="plugin-missing"; return 0; fi
+
+    verdict=$(glass_stack_verdict) || verdict=""
+    reason=${verdict%%$'\t'*}
+    if [[ "$verdict" == *$'\t'* ]]; then detail=${verdict#*$'\t'}; fi
+    case "$reason" in
+        hyprland-changed|library-missing)
+            glass_reason=$reason
+            glass_detail=${detail:0:300}
+            warn "the glass plugin stays out of the login screen: $glass_detail"
+            return 0
+            ;;
+        ok)
+            glass_reason="ok"
+            glass_detail=${detail:0:300}
+            [[ -z "$glass_detail" ]] || log "the glass plugin loads: $glass_detail" || :
+            ;;
+        *) glass_reason="unchecked" ;;
+    esac
+    glass_active=true
+    return 0
+}
+
+write_hyprland_lua() {
+    {
+        echo "-- Generated by render-config. Do not edit; re-run render-config instead."
+        echo "hl.bind('SUPER + CTRL + ALT + SHIFT + F24', hl.dsp.no_op())"
+        echo "hl.config({"
+        echo "    input = {"
+        echo "        kb_layout = $(lua_quote "$kb_layout"),"
+        echo "        kb_variant = $(lua_quote "$kb_variant"),"
+        echo "        kb_model = $(lua_quote "$kb_model"),"
+        echo "        kb_options = $(lua_quote "$kb_options"),"
+        echo "        numlock_by_default = $keyboard_numlock,"
+        echo "    },"
+        echo "})"
+        # Real liquid glass only, never a fake fallback (project rule): with
+        # look.glass on and the plugin packaged and built for this Hyprland
+        # (decide_glass), load it, set its theme from look.theme, then the
+        # glass rules for the login card, which hyprnux-glass writes when it is
+        # built. Say nothing otherwise: the login screen then draws its own
+        # frosted card.
+        # The path the hyprnux-glass package installs the rules at.
+        local plugin=$GLASS_PLUGIN glass_rules=/usr/share/hyprnux-glass/greeter-glass.lua
+        # The launcher sets HYPRNUX_GREETER_NO_GLASS for the launches that follow a failed
+        # one (greeter-session, NO_GLASS_FILE): this config is not rendered again between
+        # them, so the choice is made when Hyprland reads it.
+        if [[ "$glass_active" == "true" ]]; then
+            echo "if not os.getenv('HYPRNUX_GREETER_NO_GLASS') then"
+            echo "hl.plugin.load($(lua_quote "$plugin"))"
+            if [[ -f "$glass_rules" ]]; then
+                echo "if hl.plugin.hyprglass then hl.plugin.hyprglass.config({ default_theme = $(lua_quote "$look_theme") }) end"
+                echo "pcall(dofile, $(lua_quote "$glass_rules"))"
+            fi
+            echo "end"
+        fi
+        echo "dofile('$SHARE_DIR/hyprland.lua')"
+    } | atomic_write "$RUN_DIR/hyprland.lua" 0644
+}
+
+write_greetd_toml() {
+    {
+        echo "[terminal]"
+        echo "vt = 1"
+        echo
+        echo "[general]"
+        echo "service = \"hyprnux-login\""
+        echo
+        echo "[default_session]"
+        echo "command = \"/usr/lib/hyprnux-login/greeter-session\""
+        echo "user = \"hyprnux-greeter\""
+        echo "service = \"hyprnux-login-greeter\""
+        if [[ "$autologin_active" == "true" ]]; then
+            echo
+            echo "[initial_session]"
+            echo "command = \"/usr/lib/hyprnux-login/start-hyprland-session\""
+            echo "user = \"$autologin_user\""
+        fi
+    } | atomic_write "$RUN_DIR/greetd.toml" 0644
+
+    if [[ "$autologin_active" == "true" ]]; then
+        : | atomic_write "$RUN_DIR/autologin-attempt" 0600
+    fi
+}
+
+# The greeter's polkit rule allows a switch to a text console (Ctrl+Alt+F<n>)
+# only while this file exists (security.textConsoles). It is read at each
+# request, so a change applies at once.
+write_text_consoles() {
+    if [[ "$security_text_consoles" == "true" ]]; then
+        : | atomic_write "$RUN_DIR/text-consoles" 0644
+    else
+        rm -f -- "$RUN_DIR/text-consoles"
+    fi
+}
+
+# The lists hyprnux-login's PAM stack reads with pam_listfile before it asks
+# for a face, a finger or a key (the greeter reads finger-users too:
+# docs/hyprnux-login.md, "Signing in with a finger"). Always written, root's
+# and 0644 (pam_listfile refuses a file others can write); an empty list, or
+# no file, means password only. PAM reads them at each login, so a change
+# applies at once, and a stale list never outlives a render.
+write_auth_lists() {
+    printf '%s' "$auth_face_users" | atomic_write "$RUN_DIR/face-users" 0644
+    printf '%s' "$auth_finger_users" | atomic_write "$RUN_DIR/finger-users" 0644
+    printf '%s' "$auth_key_users" | atomic_write "$RUN_DIR/key-users" 0644
+}
+
+write_status_json() {
+    jq -n \
+        --argjson version 1 \
+        --arg edition "$edition" \
+        --arg loginJson "$login_json_status" \
+        --arg keyboardSource "$keyboard_source" \
+        --argjson requested "$autologin_requested" \
+        --argjson active "$autologin_active" \
+        --arg reason "$autologin_reason" \
+        --argjson glassRequested "$look_glass" \
+        --argjson glassActive "$glass_active" \
+        --arg glassReason "$glass_reason" \
+        --arg glassDetail "$glass_detail" \
+        '{ version: $version, edition: $edition, loginJson: $loginJson,
+           keyboardSource: $keyboardSource,
+           autoLogin: { requested: $requested, active: $active, reason: $reason },
+           glass: { requested: $glassRequested, active: $glassActive, reason: $glassReason, detail: $glassDetail } }' \
+        | atomic_write "$RUN_DIR/status.json" 0644
+}
+
+# --------------------------------------------------------------------- main --
+
+main() {
+    load_login_json
+    edition=$(detect_edition)
+
+    users_show_list=$(val_bool "$(jget '.users.showList' true)" true)
+    [[ "$edition" == "enterprise" ]] && users_show_list=false
+    users_remember_last=$(val_bool "$(jget '.users.rememberLast' true)" true)
+    [[ "$users_show_list" == "false" ]] && users_remember_last=false
+    uid_min_out=$(sed -n 's/^\s*UID_MIN\s\+//p' /etc/login.defs 2>/dev/null | head -1); uid_min_out=${uid_min_out:-1000}
+    uid_max_out=$(sed -n 's/^\s*UID_MAX\s\+//p' /etc/login.defs 2>/dev/null | head -1); uid_max_out=${uid_max_out:-60000}
+    [[ "$uid_min_out" =~ ^[0-9]+$ ]] || uid_min_out=1000
+    [[ "$uid_max_out" =~ ^[0-9]+$ ]] || uid_max_out=60000
+    users_hidden_json=$(users_hidden_from_login_json)
+    build_avatars
+
+    local raw_layout raw_variant raw_model raw_options
+    raw_layout=$(val_layout_charset "$(jget '.keyboard.layout' "")" "" 256)
+    raw_variant=$(val_layout_charset "$(jget '.keyboard.variant' "")" "" 256)
+    raw_model=$(val_layout_charset "$(jget '.keyboard.model' "")" "" 256)
+    raw_options=$(val_layout_charset "$(jget '.keyboard.options' "")" "" 256)
+    resolve_keyboard "$raw_layout" "$raw_variant" "$raw_model" "$raw_options"
+    keyboard_numlock=$(val_bool "$(jget '.keyboard.numlock' false)" false)
+    security_text_consoles=$(val_bool "$(jget '.security.textConsoles' false)" false)
+
+    look_theme=$(val_enum "$(jget '.look.theme' dark)" dark dark light)
+    # The login screen's layout: the greeter reads an unknown value
+    # as sonoma too, so this only ever narrows what reaches it.
+    look_style=$(val_enum "$(jget '.look.style' sonoma)" sonoma sonoma lock card)
+    look_accent=$(val_hexcolor "$(jget '.look.accentColor' "")" "")
+    look_bg_image=$(jget '.look.background.image' "")
+    # A picture with no mode is that picture; only an explicit "color", or
+    # no picture, gives the colour.
+    local bg_mode_default=color
+    [[ -n "$look_bg_image" ]] && bg_mode_default=image
+    look_bg_mode=$(val_enum "$(jget '.look.background.mode' "$bg_mode_default")" color color image)
+    look_bg_color=$(val_hexcolor "$(jget '.look.background.color' "#080A1E")" "#080A1E")
+    # Nothing said: the Hyprnux picture; the check below turns a missing or
+    # refused one into the colour, as for a chosen picture.
+    if ! background_set; then
+        look_bg_mode="image"; look_bg_image="$DEFAULT_BACKGROUND"
+    fi
+
+    if [[ "$look_bg_mode" == "image" ]]; then
+        look_bg_image=$(checked_image "$look_bg_image" /usr/share/backgrounds 33554432)
+        [[ -n "$look_bg_image" ]] || look_bg_mode="color"
+    else
+        look_bg_image=""
+    fi
+    local framing
+    framing=$(background_framing)
+    look_bg_overshoot=${framing% *}
+    look_bg_fill=${framing#* }
+    [[ "$look_bg_overshoot" =~ ^[0-9]+(\.[0-9]+)?$ ]] || look_bg_overshoot=20
+    [[ "$look_bg_fill" == "stretch" ]] || look_bg_fill=fill
+
+    look_message_json=$(login_text '["look","message"]' 200 false)
+    look_show_hostname=$(val_bool "$(jget '.look.showHostname' false)" false)
+    look_clock_format=$(val_enum "$(jget '.look.clock.format' 24h)" 24h auto 24h 12h)
+    look_clock_show_date=$(val_bool "$(jget '.look.clock.showDate' true)" true)
+    look_logo_mode=$(val_enum "$(jget '.look.logo.mode' none)" none none hyprnux image)
+    look_logo_image=""
+    if [[ "$look_logo_mode" == "image" ]]; then
+        look_logo_image=$(checked_image "$(jget '.look.logo.image' "")" /usr/share/hyprnux/logos 4194304)
+        [[ -n "$look_logo_image" ]] || look_logo_mode="none"
+    fi
+    look_glass=$(val_bool "$(jget '.look.glass' true)" true)
+
+    legal_enabled=$(val_bool "$(jget '.legal.enabled' false)" false)
+    legal_title_json=$(login_text '["legal","title"]' 80 false)
+    legal_text_json=$(login_text '["legal","text"]' 4000 true)
+    [[ "$legal_title_json" == '""' || "$legal_text_json" == '""' ]] && legal_enabled=false
+
+    a11y_osk=$(val_enum "$(jget '.a11y.onScreenKeyboard' touch)" touch never touch always)
+    a11y_reduce_motion=$(val_bool "$(jget '.a11y.reduceMotion' false)" false)
+    a11y_high_contrast=$(val_bool "$(jget '.a11y.highContrast' false)" false)
+    power_show_buttons=$(val_bool "$(jget '.power.showButtons' true)" true)
+    login_language=$(val_language "$(jget '.language' "")" "")
+
+    # Off, or nothing valid installed: no `sessions` key at all, and the
+    # greeter launches the built-in Hyprnux session as always.
+    sessions_allow_choice=$(val_bool "$(jget '.sessions.allowChoice' false)" false)
+    sessions_json='[]'
+    if [[ "$sessions_allow_choice" == "true" ]]; then
+        build_sessions
+    fi
+    sessions_out=null
+    if [[ "$sessions_json" != "[]" ]]; then
+        sessions_out="$sessions_json"
+    fi
+
+    screen_off_after=$(val_int_range "$(jget '.screen.offAfter' 120)" 0 3600 120)
+    if [[ "$screen_off_after" != "0" ]] && (( screen_off_after < 30 )); then screen_off_after=30; fi
+    screen_ambient_after=$(val_int_range "$(jget '.screen.ambientAfter' 30)" 0 3600 30)
+    if [[ "$screen_ambient_after" != "0" ]] && (( screen_ambient_after < 10 )); then screen_ambient_after=10; fi
+    # The card folds away before the screens go dark, never after.
+    if (( screen_off_after > 0 )) && (( screen_ambient_after == 0 || screen_ambient_after > screen_off_after )); then
+        screen_ambient_after=$screen_off_after
+    fi
+    screen_card=$(val_enum "$(jget '.screen.card' all)" all all primary pointer)
+
+    autologin_requested=$(val_bool "$(jget '.autoLogin.enabled' false)" false)
+    autologin_user=$(val_username "$(jget '.autoLogin.user' "")" "")
+    autologin_gate "$autologin_requested" "$autologin_user" "$edition"
+
+    auth_face_users=$(auth_users_from_login_json faceUsers)
+    auth_finger_users=$(auth_users_from_login_json fingerUsers)
+    auth_key_users=$(auth_users_from_login_json keyUsers)
+    [[ -z "$auth_face_users" ]] || auth_face_users+=$'\n'
+    [[ -z "$auth_finger_users" ]] || auth_finger_users+=$'\n'
+    [[ -z "$auth_key_users" ]] || auth_key_users+=$'\n'
+
+    write_greeter_json
+    decide_glass
+    write_hyprland_lua
+    [[ "$RUNTIME_ONLY" == "true" ]] || write_greetd_toml
+    write_text_consoles
+    write_auth_lists
+    write_status_json
+
+    log "edition=$edition loginJson=$login_json_status keyboard=$keyboard_source autoLogin.active=$autologin_active ($autologin_reason) sessions=$(jq -r length <<<"$sessions_json") faceUsers=$(grep -c . <<<"$auth_face_users" || true) fingerUsers=$(grep -c . <<<"$auth_finger_users" || true) keyUsers=$(grep -c . <<<"$auth_key_users" || true)"
+}
+
+write_safe_config() {
+    warn "falling back to the safe config (no auto-login, defaults)"
+    edition=$(detect_edition 2>/dev/null || echo community)
+    users_show_list=true
+    [[ "$edition" == "enterprise" ]] && users_show_list=false
+    users_remember_last=$([[ "$users_show_list" == "true" ]] && echo true || echo false)
+    uid_min_out=1000; uid_max_out=60000
+    users_hidden_json='[]'
+    build_avatars
+    kb_layout="us"; kb_variant=""; kb_model=""; kb_options=""; keyboard_source="default"
+    keyboard_numlock=false; security_text_consoles=false
+    look_theme="dark"; look_style="sonoma"; look_accent=""; look_bg_mode="color"; look_bg_image=""; look_bg_color="#080A1E"; look_bg_overshoot=20; look_bg_fill=fill
+    look_message_json='""'; look_show_hostname=false; look_clock_format=24h; look_clock_show_date=true
+    look_logo_mode=none; look_logo_image=""; look_glass=true
+    legal_enabled=false; legal_title_json='""'; legal_text_json='""'
+    a11y_osk=touch; a11y_reduce_motion=false; a11y_high_contrast=false
+    power_show_buttons=true; login_language=""
+    sessions_json='[]'; sessions_out=null
+    screen_off_after=120; screen_ambient_after=30; screen_card=all
+    autologin_requested=false; autologin_active=false; autologin_reason="render-config-error"
+    login_json_status="ignored"
+    auth_face_users=""; auth_finger_users=""; auth_key_users=""
+
+    write_greeter_json
+    decide_glass
+    write_hyprland_lua
+    [[ "$RUNTIME_ONLY" == "true" ]] || write_greetd_toml
+    write_text_consoles
+    write_auth_lists
+    write_status_json
+}
+
+install -d -m0755 -o root -g root "$RUN_DIR" 2>/dev/null || true
+
+if ! ( set -e; main ); then
+    write_safe_config
+fi
+
+exit 0

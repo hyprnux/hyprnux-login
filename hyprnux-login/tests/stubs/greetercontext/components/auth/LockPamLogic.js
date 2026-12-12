@@ -1,0 +1,1 @@
+../../../../../components/auth/LockPamLogic.js

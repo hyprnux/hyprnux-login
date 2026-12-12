@@ -1,0 +1,31 @@
+# hyprnux-firstboot.socket: the channel from the greeter to the engine.
+#
+# One unix stream socket in a folder that belongs to the engine (root, mode
+# 0755): the greeter's account may connect to the socket (group
+# hyprnux-greeter, mode 0660) and can neither replace nor chmod it. The
+# engine checks the peer's uid at every accept; see docs/first-boot-wizard.md,
+# "Channel".
+#
+# The socket does not pull the arming step in (no Wants=, no Requires=): it is
+# only ordered after it and started at boot by the preset. The step leaves
+# /run/hyprnux-firstboot/armed when a wizard may exist, and without that file
+# the socket is skipped, so an unarmed machine never has a socket.
+
+[Unit]
+Description=Hyprnux first-boot setup socket
+ConditionPathExists=/run/hyprnux-firstboot/armed
+After=hyprnux-firstboot-arm.service
+
+[Socket]
+ListenStream=/run/hyprnux-firstboot/wizard.sock
+SocketUser=root
+SocketGroup=hyprnux-greeter
+SocketMode=0660
+DirectoryMode=0755
+Accept=no
+# The engine stops this socket itself when the setup is finished: the node
+# goes with it.
+RemoveOnStop=yes
+
+[Install]
+WantedBy=sockets.target

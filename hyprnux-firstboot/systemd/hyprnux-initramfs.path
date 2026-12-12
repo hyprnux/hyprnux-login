@@ -1,0 +1,24 @@
+# hyprnux-initramfs.path: the console keyboard changed, so the initramfs
+# images must follow.
+#
+# The passphrase of the disk is typed at boot on the keyboard the console file
+# inside the image describes. localectl (Settings' keyboard page) rewrites
+# /etc/vconsole.conf and leaves the images on the old keyboard: this unit starts
+# hyprnux-initramfs.service when the file is changed, and the service brings the
+# images back in step. The service looks at the first-boot marker itself, so
+# this unit has no condition: while the wizard has not finished, the service
+# starts and ends at once, with no line and no file.
+#
+# PathChanged= fires when the file is written and closed or replaced, which is
+# how localectl writes it. Nothing here polls: systemd watches the file with
+# inotify.
+
+[Unit]
+Description=Hyprnux initramfs follows the console keyboard
+
+[Path]
+PathChanged=/etc/vconsole.conf
+Unit=hyprnux-initramfs.service
+
+[Install]
+WantedBy=paths.target

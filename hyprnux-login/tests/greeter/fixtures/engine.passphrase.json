@@ -1,0 +1,14 @@
+{
+  "status": [
+    {
+      "ok": true, "phase": "fresh", "user": null,
+      "applied": [ "language", "keyboard", "timezone", "hostname" ],
+      "disk": "needed"
+    },
+    {
+      "ok": true, "phase": "fresh", "user": null,
+      "applied": [ "language", "keyboard", "timezone", "hostname", "passphrase" ],
+      "disk": "not-needed"
+    }
+  ]
+}

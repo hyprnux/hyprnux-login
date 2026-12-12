@@ -1,0 +1,30 @@
+#%PAM-1.0
+# hyprnux-lock: PAM service for unlocking the lock screen with the password.
+# Quickshell's lock calls pam_authenticate only, so auth is the whole stack.
+# Written out in full, without include or substack (they would be looked up
+# in the lock's own config directory): hyprnux-login's password lines, no
+# nullok, no pam_nologin (it would keep a user out of their own session in
+# the 5 minutes before a planned shutdown), no keyring, no pam_exec. A locked
+# account (pam_faillock) is refused before the password is asked; a password
+# question left unanswered (conv_err, authtok_err) ends the stack before
+# authfail, as at the login. account only checks the account has not expired, so a Quickshell
+# that adds pam_acct_mgmt still unlocks; password and session refuse (a lock
+# opens no session and changes no password). The last two lines clear the
+# finger's and the face's own counts (hyprnux-lock-fingerprint,
+# hyprnux-lock-face) once the password unlocks; the finger's, the face's and
+# the key's stacks end on them too.
+# See docs/hyprnux-login.md, "Security" (PAM).
+auth      required                   pam_shells.so
+auth      requisite                  pam_faillock.so    preauth
+-auth     [success=2 default=ignore] pam_systemd_home.so
+auth      [success=1 conv_err=die authtok_err=die default=bad] pam_unix.so try_first_pass
+auth      [default=die]              pam_faillock.so    authfail
+auth      optional                   pam_permit.so
+auth      required                   pam_env.so
+auth      required                   pam_faillock.so    authsucc
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=0
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=0
+
+account   required                   pam_unix.so
+password  required                   pam_deny.so
+session   required                   pam_deny.so

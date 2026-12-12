@@ -1,0 +1,5 @@
+# A process starts only through src/process.rs, the one place that allows
+# `Command::new`.
+disallowed-methods = [
+    { path = "std::process::Command::new", reason = "a process starts only through src/process.rs" },
+]

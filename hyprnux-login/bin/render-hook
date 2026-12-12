@@ -1,0 +1,45 @@
+#!/bin/bash
+# render-hook: the command of pacman's PostTransaction hook
+# (/usr/share/libalpm/hooks/hyprnux-login-render.hook). A transaction that
+# installs, upgrades or removes the glass plugin's stack file or Hyprland's
+# header writes them package by package, so hyprnux-login-render.path can
+# fire while only some of them are in place. This runs once all of them are
+# and renders the login screen's config again.
+#
+# It does not run render-config itself: it starts
+# hyprnux-login-render.service, so that systemd alone launches renders, one
+# at a time. A render the path unit started during the transaction may be
+# running when the hook arrives, and may have read half of it: the oneshot is
+# "activating" while it runs, and a blocking `systemctl start` on it only
+# waits for that run. So the state is read first, and when a render was in
+# progress a second blocking start launches one that sees the whole
+# transaction. That needs the service to stay Type=oneshot with no
+# RemainAfterExit (tests/test_render_hook.sh reads the unit for both).
+#
+# It never restarts, stops or kills anything, and says nothing about greetd:
+# the only calls are `is-active` and `start` of that one unit. A failure
+# never fails the transaction: exit 0 always, nothing on pacman's output,
+# one line in the journal.
+set -uo pipefail
+trap 'exit 0' EXIT
+exec >/dev/null 2>&1
+
+UNIT=hyprnux-login-render.service
+
+# systemd is not running (pacstrap, arch-chroot): greetd renders at the first
+# boot, as in hyprnux-login.install.
+[[ -d /run/systemd/system ]] || exit 0
+
+state=$(timeout 10 systemctl is-active "$UNIT") || :
+timeout 30 systemctl start "$UNIT"
+rc=$?
+if [[ $state == activating ]]; then
+    timeout 30 systemctl start "$UNIT"
+    rc=$?
+fi
+
+if ((rc != 0)); then
+    logger -p user.warning -t hyprnux-login \
+        "pacman hook: could not render the login screen's config again ($UNIT: status $rc, 124 is a timeout)" || :
+fi
+exit 0

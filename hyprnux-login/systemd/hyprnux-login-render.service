@@ -1,0 +1,18 @@
+[Unit]
+Description=Re-render the hyprnux-login screen config after login.json, an avatar, an account or a desktop session changes
+# Never restarts greetd.service itself
+# (packages/hyprnux-login/docs/3-configuration.md, "Files": next boot vs.
+# next login screen): it only rewrites greeter.json and hyprland.lua for
+# the next time the login screen shows.
+# The pacman hook (pacman/hyprnux-login-render.hook, bin/render-hook) starts
+# this service and waits for it, and starts it a second time when a render was
+# already running: that needs Type=oneshot and no RemainAfterExit (a unit that
+# stayed "active" would make `systemctl start` do nothing).
+# Twelve sources and the pacman hook start this; over the default five per ten seconds the path unit would fail.
+# A run writes only under /run/hyprnux-login, so it never retriggers itself; the path unit keeps its own limit.
+StartLimitIntervalSec=10
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hyprnux-login/render-config --runtime

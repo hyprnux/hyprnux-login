@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "edition": "community",
+  "users": {
+    "showList": true,
+    "rememberLast": true,
+    "uidMin": 1000,
+    "uidMax": 60000,
+    "avatars": {}
+  },
+  "keyboard": {
+    "layouts": [
+      {
+        "layout": "us",
+        "variant": ""
+      },
+      {
+        "layout": "fr",
+        "variant": ""
+      }
+    ],
+    "model": "",
+    "options": ""
+  },
+  "look": {
+    "theme": "dark",
+    "accentColor": null,
+    "background": {
+      "mode": "color",
+      "image": null,
+      "color": "#0F0F14"
+    }
+  },
+  "screen": {
+    "offAfter": 0
+  },
+  "legal": {
+    "enabled": true,
+    "title": "Acceptable use",
+    "text": "Authorised use only.\nLine 1 of the notice.\nLine 2 of the notice.\nLine 3 of the notice.\nLine 4 of the notice.\nLine 5 of the notice.\nLine 6 of the notice.\nLine 7 of the notice.\nLine 8 of the notice.\nLine 9 of the notice.\nLine 10 of the notice.\nLine 11 of the notice.\nLine 12 of the notice.\nLine 13 of the notice.\nLine 14 of the notice.\nLine 15 of the notice.\nLine 16 of the notice.\nLine 17 of the notice.\nLine 18 of the notice.\nLine 19 of the notice.\nLine 20 of the notice.\nLine 21 of the notice.\nLine 22 of the notice.\nLine 23 of the notice.\nLine 24 of the notice.\nLine 25 of the notice.\nLine 26 of the notice.\nLine 27 of the notice.\nLine 28 of the notice.\nLine 29 of the notice.\nLine 30 of the notice.\nLine 31 of the notice.\nLine 32 of the notice.\nLine 33 of the notice.\nLine 34 of the notice.\nLine 35 of the notice.\nLine 36 of the notice.\nLine 37 of the notice.\nLine 38 of the notice.\nLine 39 of the notice."
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "id": "hyprnux-login-keyring",
+  "extends": "security",
+  "order": 10,
+  "store": "shell",
+  "sections": [
+    {
+      "id": "keyring",
+      "title": "$login.sections.keyring",
+      "advanced": true,
+      "controls": [
+        {
+          "type": "toggle",
+          "key": "keyring.openAtLogin",
+          "label": "$login.keyringOpen.label",
+          "description": "$login.keyringOpen.description",
+          "info": "$login.keyringOpen.info",
+          "default": true
+        }
+      ]
+    }
+  ]
+}

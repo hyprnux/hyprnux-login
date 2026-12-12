@@ -1,0 +1,1 @@
+../../../../../services/i18n/locale.mjs

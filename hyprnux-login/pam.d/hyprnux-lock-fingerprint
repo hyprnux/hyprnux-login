@@ -1,0 +1,37 @@
+#%PAM-1.0
+# hyprnux-lock-fingerprint: PAM service for unlocking the lock screen with a
+# finger. Quickshell's lock calls pam_authenticate only. One reading per
+# conversation, given up after 30 seconds; the lock starts another. A locked
+# account (pam_faillock, shared with sudo and the login) is refused at once:
+# preauth only reads that count, and a finger never writes it. The finger
+# keeps its own count, as at the login: a second pam_faillock
+# with its own folder (/var/lib/hyprnux-login/finger-faillock), its settings on
+# its lines (conf=/dev/null) and silent. Only a refused finger
+# (PAM_MAXTRIES) is counted; after 5, its preauth refuses at once with no
+# word and without asking the reader, until a success by the password, the
+# face or the key (unlock_time=0; the lock takes that for a reading that
+# never started: no count, no new try before its next wake; the password
+# field stays). A match clears it and the face's count
+# (deny=0, the same last two lines as hyprnux-lock and hyprnux-lock-key: the
+# password and the key clear both too). The lock runs as the account: it
+# counts only once the account's file exists in that root folder. The login
+# makes it as root, 0660 and the account's, at the first sign-in there or
+# the first finger it refuses (/var/lib: a reboot keeps it); before that a
+# refused finger is not counted there, and the lock's own cap (5 refusals)
+# applies.
+# pam_fprintd has no dash and is neither sufficient nor optional:
+# without the module, the reader, fprintd or an enrolled finger it fails,
+# and the stack ends with its code. Nothing succeeds without a match.
+# account, password and session: as in hyprnux-lock.
+# See docs/hyprnux-login.md, "Security" (PAM).
+auth      requisite                  pam_faillock.so    preauth
+auth      requisite                  pam_faillock.so    preauth silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=5 unlock_time=0
+auth      [success=2 maxtries=bad default=die] pam_fprintd.so max-tries=1 timeout=30
+auth      [default=die]              pam_faillock.so    authfail silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=5 unlock_time=0
+auth      requisite                  pam_deny.so
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=0
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=0
+
+account   required                   pam_unix.so
+password  required                   pam_deny.so
+session   required                   pam_deny.so

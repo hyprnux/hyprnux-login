@@ -1,0 +1,60 @@
+# hyprnux-initramfs.service: bring the initramfs images in step with the
+# console file (/etc/vconsole.conf).
+#
+# Started by hyprnux-initramfs.path when the file changes, and by
+# hyprnux-initramfs-resume.service at boot when an earlier run did not end. The
+# pacman hook of this package runs the same command after every transaction
+# that rebuilds an image. The command does nothing, and says nothing, until the
+# first boot is over (docs/4-behaviour.md, "The initramfs after the first
+# boot"); then it waits for the lock the other runs hold, rebuilds the images
+# that do not carry the console file and compares them again.
+#
+# A run that fails leaves this unit `failed` and one line on the journal under
+# the identifier hyprnux-initramfs; `systemctl show hyprnux-initramfs.service
+# -p ActiveState,Result` reads that without root. No Restart= and an explicit
+# start limit (below): a failure is shown, not retried in a loop.
+#
+# No condition and no [Install] section: the command takes the decision itself,
+# and the units that start this one are the path unit and the boot unit.
+
+[Unit]
+Description=Hyprnux initramfs images follow the console keyboard
+# The images are written under /boot: when /boot is a mount of its own, wait for
+# it, and do not run (the unit fails) rather than write into the folder that
+# lies under a mount that did not come up.
+RequiresMountsFor=/boot
+# The start limit is explicit: never off (0 or infinity), and not systemd's default
+# of 5 starts in 10 s either. A start that the limit refuses fails this unit AND
+# the path unit, which then stops watching the console file, so the images would
+# stay on the last keyboard built; measured with a real systemd (a throwaway test
+# container, retired; the bench VM case 09 repeats it), 8 saves 1.2 s apart already
+# reach the default. A change that lands
+# while a run is on starts nothing (the run is already active) and the run's last
+# look at the file sees it, so only a loop that starts the service 30 times in a
+# minute reaches this one.
+StartLimitIntervalSec=60
+StartLimitBurst=30
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/hyprnux-firstboot/hyprnux-firstboot sync-initramfs
+SyslogIdentifier=hyprnux-initramfs
+# The bound of a run, and so of a pacman hook that waits for it: at most three
+# passes over the images (the build, the comparison, one redo), and dracut
+# and lsinitrd have limits of their own. systemd ends a run that goes past it
+# and the lock is given back.
+TimeoutStartSec=1200
+# Hardening, as hyprnux-firstboot.service has it, for the same programs: no
+# ProtectSystem= (the images are written under /boot), no
+# ProtectKernelModules= (dracut reads /usr/lib/modules) and no
+# RestrictSUIDSGID= (dracut copies set-id binaries into the image).
+# PrivateTmp= is there for dracut and lsinitrd, which write temporary files.
+LimitCORE=0
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+UMask=0077

@@ -1,0 +1,5 @@
+# hyprnux-login: pacman never applies a preset. The installer does not
+# run `systemctl preset-all`: it runs `systemctl preset` on the units
+# the edition's own preset names, and on the first-boot units. See
+# "Turning it on" in docs/hyprnux-login.md.
+enable greetd.service

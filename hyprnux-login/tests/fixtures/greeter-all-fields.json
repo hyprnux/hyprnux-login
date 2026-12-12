@@ -1,0 +1,85 @@
+{
+  "version": 1,
+  "edition": "pro",
+  "users": {
+    "showList": false,
+    "rememberLast": false,
+    "uidMin": 1000,
+    "uidMax": 60000,
+    "avatars": {
+      "fixtureuser": "/run/hyprnux-login/avatars/fixtureuser"
+    },
+    "hidden": [
+      "guest"
+    ]
+  },
+  "keyboard": {
+    "layouts": [
+      {
+        "layout": "de",
+        "variant": "nodeadkeys"
+      }
+    ],
+    "model": "pc105",
+    "options": "caps:escape",
+    "numlock": true
+  },
+  "look": {
+    "theme": "light",
+    "style": "card",
+    "accentColor": "#336699",
+    "background": {
+      "mode": "image",
+      "image": "/usr/share/backgrounds/hyprnux-login/fixture.png",
+      "color": "#224466",
+      "overshoot": 40,
+      "fill": "stretch"
+    },
+    "message": "If found, please call 06 00 00 00 00",
+    "showHostname": true,
+    "clock": {
+      "format": "12h",
+      "showDate": false
+    },
+    "logo": {
+      "mode": "image",
+      "image": "/usr/share/hyprnux/logos/fixture.png"
+    },
+    "glass": false
+  },
+  "legal": {
+    "enabled": true,
+    "title": "Terms of use",
+    "text": "Authorised users only.\nActivity may be logged."
+  },
+  "a11y": {
+    "onScreenKeyboard": "always",
+    "reduceMotion": true,
+    "highContrast": true
+  },
+  "screen": {
+    "offAfter": 300,
+    "ambientAfter": 45,
+    "card": "pointer"
+  },
+  "power": {
+    "showButtons": false
+  },
+  "language": "fr_FR",
+  "sessions": [
+    {
+      "id": "fixture",
+      "name": "Bureau fixture",
+      "argv": [
+        "/usr/bin/fake-fixture-session",
+        "--wayland"
+      ],
+      "env": [
+        "XDG_SESSION_TYPE=wayland",
+        "XDG_CURRENT_DESKTOP=Fixture:Test",
+        "XDG_SESSION_DESKTOP=fixture"
+      ],
+      "sha256": "80866aeae34598c3d76c2befe006ce0f9fbf311c608adfafaf130aeb72025f0d"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+#%PAM-1.0
+# hyprnux-firstboot-passwd: the PAM service the first-boot engine sets the
+# first account's password through. It has the password stack and nothing
+# else: no auth, no account, no session, and no keyring module (the password
+# goes to the password database and to no keyring).
+#
+# Neither line starts with a dash: a missing module fails the stack, so a
+# machine without the quality check refuses to set a password and never sets
+# one unchecked. The engine is root, and root is only warned by default, so
+# the check is enforced for it here; the rule itself (minimum length, the
+# dictionary and name checks) is /etc/security/pwquality.conf.d.
+password  requisite  pam_pwquality.so  retry=3 enforce_for_root
+password  required   pam_unix.so       try_first_pass yescrypt shadow

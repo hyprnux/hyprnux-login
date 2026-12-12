@@ -1,0 +1,27 @@
+#%PAM-1.0
+# hyprnux-lock-key: PAM service for unlocking the lock screen with a security
+# key, its PIN and a touch. Quickshell's lock calls pam_authenticate only, and
+# starts this conversation only while a key is plugged in. A locked account
+# (pam_faillock, shared with sudo and the login) is refused at once: preauth
+# only reads the count. No authfail and no authsucc on that count: the key
+# counts its own wrong PINs. A key that unlocks jumps past pam_deny to the
+# same last two lines as hyprnux-lock: they clear the finger's and the face's
+# own counts (deny=0, silent, conf=/dev/null, ignored whatever
+# they return). A refused key ends the stack with its code, as before, and
+# never reaches them. The account's keys are in /etc/hyprnux/u2f/<account>,
+# written by root only. No nouserok: without that file, a key from it or the
+# module, the line fails, and pam_deny refuses whatever falls to it. The options
+# are all on the line; conf= names our empty file, so that a
+# /etc/security/pam_u2f.conf (alwaysok there cannot be undone on the line)
+# is never read. pam_u2f never sets PAM_AUTHTOK: the PIN goes to the
+# key only. account, password and session: as in hyprnux-lock.
+# See docs/hyprnux-login.md, "Security" (PAM).
+auth      requisite                  pam_faillock.so    preauth
+auth      [success=1 default=die]    pam_u2f.so         conf=/usr/share/hyprnux-login/pam_u2f.conf authfile=/etc/hyprnux/u2f/%u expand origin=pam://hyprnux appid=pam://hyprnux userpresence=1 pinverification=1 cue
+auth      required                   pam_deny.so
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/finger-faillock deny=0
+auth      [default=ignore]           pam_faillock.so    authsucc silent conf=/dev/null dir=/var/lib/hyprnux-login/face-faillock deny=0
+
+account   required                   pam_unix.so
+password  required                   pam_deny.so
+session   required                   pam_deny.so

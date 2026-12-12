@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD polkit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/software/polkit/policyconfig-1.dtd">
+<!--
+  hyprnux-login's security key helper: the Security key page of Settings
+  runs `pkexec /usr/lib/hyprnux-login/u2f-keys u2f-v1 add|remove <account> …`
+  to add or remove a key of the caller's own account (the helper refuses any
+  other account under pkexec). The person's own password, asked every time
+  (auth_self, never kept): adding a key is rare, and a kept grant would let
+  any program of the session add its own key in the minutes that follow.
+-->
+<policyconfig>
+  <vendor>Hyprnux</vendor>
+  <vendor_url>https://hyprnux.org</vendor_url>
+  <action id="org.hyprnux.login.u2f-keys">
+    <description>Add or remove your security keys</description>
+    <description xml:lang="fr">Ajouter ou retirer vos clés de sécurité</description>
+    <message>Settings wants to change the security keys of your account.</message>
+    <message xml:lang="fr">Réglages veut modifier les clés de sécurité de votre compte.</message>
+    <icon_name>security-high</icon_name>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_self</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/lib/hyprnux-login/u2f-keys</annotate>
+  </action>
+</policyconfig>

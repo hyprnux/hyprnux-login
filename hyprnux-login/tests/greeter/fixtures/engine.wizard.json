@@ -1,0 +1,15 @@
+{
+  "status": { "ok": true, "phase": "fresh", "user": null, "applied": [] },
+  "catalog:languages": {
+    "ok": true, "kind": "languages",
+    "items": [ { "id": "de_DE.UTF-8" }, { "id": "en_US.UTF-8" }, { "id": "fr_FR.UTF-8" } ]
+  },
+  "catalog:layouts": {
+    "ok": true, "kind": "layouts",
+    "items": [ { "id": "fr", "name": "French" }, { "id": "us", "name": "English (US)" } ]
+  },
+  "catalog:zones": {
+    "ok": true, "kind": "zones",
+    "items": [ { "id": "Europe/Paris" }, { "id": "UTC" } ]
+  }
+}

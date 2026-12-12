@@ -1,0 +1,300 @@
+{
+  "login": {
+    "page": {
+      "name": "Login"
+    },
+    "sections": {
+      "users": "Accounts",
+      "look": "Look",
+      "keyboard": "Keyboard",
+      "security": "Messages and security",
+      "a11y": "Accessibility",
+      "screens": "Screens and power",
+      "language": "Language",
+      "diagnostic": "Diagnostic",
+      "screen": "Login screen",
+      "keyring": "Keyring"
+    },
+    "screen": {
+      "missing": "hyprnux-login is missing.",
+      "off": "The Hyprnux login screen isn’t turned on.",
+      "nextStart": "From the computer’s next start.",
+      "turnOn": {
+        "label": "Turn it on",
+        "busy": "Turning on…"
+      },
+      "other": "{{name}} already handles signing in.",
+      "replace": {
+        "label": "Replace it with the Hyprnux login screen",
+        "busy": "Replacing…"
+      },
+      "replaced": "The Hyprnux login screen replaced {{name}}.",
+      "restore": {
+        "label": "Put it back",
+        "busy": "Putting back…"
+      },
+      "turnOff": {
+        "label": "Turn off",
+        "busy": "Turning off…",
+        "description": "No other login screen: it starts in text mode.",
+        "confirm": {
+          "title": "Turn off the Hyprnux login screen?",
+          "body": "At the next start, you sign in in text mode.",
+          "button": "Turn off"
+        }
+      }
+    },
+    "usersShowList": {
+      "label": "Show the list of accounts"
+    },
+    "usersRememberLast": {
+      "label": "Preselect the last account"
+    },
+    "sessionsAllowChoice": {
+      "label": "Choose the session at login",
+      "description": "When several desktops are installed"
+    },
+    "autoLogin": {
+      "label": "Automatic login",
+      "keyring": "Keyring stays locked: an app asks for a password.",
+      "summaryOn": "On",
+      "summaryOff": "Off"
+    },
+    "autoLoginEnabled": {
+      "label": "Sign in automatically",
+      "description": "Only if the disk asks for a password at startup",
+      "info": "The disk password already protects the computer."
+    },
+    "autoLoginUser": {
+      "label": "Account"
+    },
+    "keyringOpen": {
+      "label": "Open the keyring when I sign in",
+      "description": "Off: an app asks for a password when it needs it",
+      "info": "Keeps your apps’ passwords. Stays closed with automatic login."
+    },
+    "usersHidden": {
+      "label": "Hidden accounts",
+      "description": "They can still sign in by typing their name",
+      "add": "Hide an account…"
+    },
+    "lookTheme": {
+      "label": "Theme",
+      "options": {
+        "dark": "Dark",
+        "light": "Light"
+      }
+    },
+    "lookStyle": {
+      "label": "Screen style",
+      "info": "The lock screen takes this style too.",
+      "options": {
+        "sonoma": "Big clock",
+        "lock": "Lock",
+        "card": "Card"
+      }
+    },
+    "lookAccentColor": {
+      "label": "Accent color",
+      "description": "Empty: same as the computer"
+    },
+    "lookBackgroundMode": {
+      "label": "Background",
+      "info": "A chosen picture is copied for the whole computer.",
+      "options": {
+        "color": "Color",
+        "image": "Picture"
+      }
+    },
+    "lookBackgroundColor": {
+      "label": "Background color"
+    },
+    "lookBackgroundImage": {
+      "label": "Background picture",
+      "useWallpaper": {
+        "label": "Use my wallpaper"
+      },
+      "importFile": {
+        "label": "Choose a picture…"
+      },
+      "copiedOnSave": "The picture is copied when you click “Save…”."
+    },
+    "lookClock": {
+      "label": "Clock"
+    },
+    "lookClockFormat": {
+      "label": "Time format",
+      "info": "Automatic follows the usual format of the login screen’s language.",
+      "options": {
+        "auto": "Automatic",
+        "24h": "24-hour",
+        "12h": "12-hour"
+      }
+    },
+    "lookClockShowDate": {
+      "label": "Show the date"
+    },
+    "lookLogoMode": {
+      "label": "Logo",
+      "options": {
+        "none": "None",
+        "hyprnux": "Hyprnux",
+        "image": "Picture"
+      }
+    },
+    "lookLogoImage": {
+      "label": "Logo picture",
+      "info": "A chosen logo is copied for the whole computer.",
+      "importFile": {
+        "label": "Choose a logo…"
+      }
+    },
+    "lookGlass": {
+      "label": "Glass effect",
+      "info": "Blurs the background behind the login card."
+    },
+    "keyboardLayout": {
+      "label": "Layout",
+      "info": "Used to type the password, such as AZERTY.",
+      "options": {
+        "computer": "Same as the computer"
+      }
+    },
+    "keyboardVariant": {
+      "label": "Variant"
+    },
+    "keyboardAsSession": {
+      "label": "Use my current keyboard"
+    },
+    "keyboardModel": {
+      "label": "Model",
+      "info": "The XKB keyboard model. Empty: same as the computer."
+    },
+    "keyboardOptions": {
+      "label": "Options",
+      "info": "XKB options, separated by commas."
+    },
+    "keyboardNumlock": {
+      "label": "Turn on Num Lock"
+    },
+    "lookMessage": {
+      "label": "Message on the screen",
+      "placeholder": "If found, please call…"
+    },
+    "lookShowHostname": {
+      "label": "Show the computer’s name"
+    },
+    "legal": {
+      "label": "Legal notice",
+      "summaryOn": "On",
+      "summaryOff": "Off"
+    },
+    "legalEnabled": {
+      "label": "Show a legal notice",
+      "description": "Must be accepted before signing in"
+    },
+    "legalTitle": {
+      "label": "Title"
+    },
+    "legalText": {
+      "label": "Text"
+    },
+    "securityTextConsoles": {
+      "label": "Allow text consoles",
+      "info": "Ctrl+Alt+F2 opens a text console. Only for troubleshooting."
+    },
+    "a11yOnScreenKeyboard": {
+      "label": "On-screen keyboard",
+      "options": {
+        "never": "Never",
+        "touch": "Touch screens",
+        "always": "Always"
+      }
+    },
+    "a11yReduceMotion": {
+      "label": "Reduce motion"
+    },
+    "a11yHighContrast": {
+      "label": "Increase contrast"
+    },
+    "screenCard": {
+      "label": "Show the login card on",
+      "info": "The active screen is the one with the mouse pointer.",
+      "options": {
+        "all": "Every screen",
+        "primary": "Main screen",
+        "pointer": "Active screen"
+      }
+    },
+    "screenAmbientAfter": {
+      "label": "Hide the card after",
+      "description": "Only the clock stays until a key is pressed"
+    },
+    "screenOffAfter": {
+      "label": "Turn off the screen after"
+    },
+    "durations": {
+      "15s": "15 seconds",
+      "30s": "30 seconds",
+      "1min": "1 minute",
+      "2min": "2 minutes",
+      "5min": "5 minutes",
+      "10min": "10 minutes",
+      "never": "Never"
+    },
+    "powerShowButtons": {
+      "label": "Show the sleep and power buttons"
+    },
+    "language": {
+      "label": "Language",
+      "system": "Same as the computer ({{name}})"
+    },
+    "status": {
+      "fileIgnored": "Settings unreadable: the screen uses its defaults."
+    },
+    "autoLoginStatus": {
+      "label": "Right now",
+      "options": {
+        "ok": "On for the next start",
+        "disabled": "Off",
+        "enterpriseForbidden": "Not available on Enterprise",
+        "noUser": "No account chosen",
+        "notFirstBoot": "Already used since the last start",
+        "previousAttemptMarker": "The last try failed; off until the next start",
+        "noSuchAccount": "This account no longer exists",
+        "uidOutOfRange": "Not a person’s account",
+        "noSession": "This account can’t open a session",
+        "noShadowEntry": "This account has no password entry",
+        "lockedAccount": "This account is locked",
+        "emptyPassword": "This account has no password",
+        "accountExpired": "This account has expired",
+        "passwordChange": "Its password must be changed first",
+        "diskNotPassphraseGated": "Only when the disk asks for a password at startup",
+        "renderConfigError": "Error; see the system log"
+      }
+    },
+    "diagnostic": {
+      "loginJson": {
+        "label": "Settings file",
+        "options": {
+          "ok": "Read",
+          "missing": "Not created yet (defaults)",
+          "ignored": "Can’t be read (defaults)"
+        }
+      },
+      "keyboardSource": {
+        "label": "Keyboard layout from",
+        "options": {
+          "page": "This page",
+          "system": "The system setting",
+          "console": "The text console",
+          "default": "Default (US)"
+        }
+      },
+      "edition": {
+        "label": "Edition"
+      }
+    },
+    "usersEnterprise": "Enterprise: type your account name; no auto login."
+  }
+}

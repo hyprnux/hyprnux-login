@@ -1,0 +1,174 @@
+#!/bin/bash
+# hyprnux-login: u2f-keys — root, run by pkexec under the
+# org.hyprnux.login.u2f-keys polkit action (auth_self, never kept). Writes
+# the security keys of ONE account, /etc/hyprnux/u2f/<account>, the file
+# pam_u2f reads (authfile=/etc/hyprnux/u2f/%u in hyprnux-login and
+# hyprnux-lock-key). Settings creates the credential with libfido2; this
+# helper only checks it and writes it.
+#
+# argv: u2f-v1 add <account> <key handle> <public key> es256 +presence+pin
+#       u2f-v1 remove <account> <key handle>
+#
+# Under pkexec the account must be the caller's (PKEXEC_UID). The file is
+# one line, "<account>:<kh>,<pk>,<cose>,<options>[:<kh>,<pk>,<cose>,<options>]…",
+# root:root 0644 in a root 0755 folder, replaced atomically (a temporary
+# file in the same folder, fsync, rename, fsync of the folder). add appends
+# the new key at the end of the line and keeps every other key byte for
+# byte, whatever its options; it only ever adds an ES256 key with exactly
+# +presence+pin, never +verification. remove deletes the file with
+# its last key. A file this helper can't trust (a link, not root's,
+# writable by others, not one line of keys) is refused, never rewritten.
+#
+# Exit codes (the Security key page maps them to its messages):
+#   0 done                       8 bad options (not +presence+pin)
+#   2 bad arguments              9 that key is already there
+#   3 not run as root           10 already 24 keys (pam_u2f's limit)
+#   4 account refused           11 no such key (remove)
+#   5 bad key handle            12 the folder is missing or unsafe
+#   6 bad public key            13 the account's file is unsafe or malformed
+#   7 not an ES256 key          14 the file could not be written
+#                               15 another change is running (lock timeout)
+set -euo pipefail
+export PATH=/usr/bin LC_ALL=C
+umask 022
+
+DIR=/etc/hyprnux/u2f
+PARENT=/etc/hyprnux
+MAX_KEYS=24
+MAX_FILE=65536
+
+# The code always wins: a message that can't be written (stderr full) is dropped.
+die() { echo "u2f-keys: $2" >&2 || :; exit "$1"; }
+
+# b64 STRING: the decoded length of a canonical standard base64 string
+# (padded, no line breaks, zero padding bits), else fails.
+b64() {
+    local s=$1 n
+    [[ $s =~ ^[A-Za-z0-9+/]+={0,2}$ ]] && (( ${#s} % 4 == 0 )) || return 1
+    [[ "$(printf '%s' "$s" | base64 -d 2>/dev/null | base64 -w0)" == "$s" ]] || return 1
+    n=$(printf '%s' "$s" | base64 -d | wc -c)
+    echo "$n"
+}
+kh_ok() { local n; n=$(b64 "$1") && (( n >= 16 && n <= 1023 )); }
+pk_ok() { # pk_ok PK COSE
+    local n; n=$(b64 "$1") || return 1
+    case $2 in
+        es256) (( n == 64 )) ;;
+        eddsa) (( n == 32 )) ;;
+        rs256) (( n >= 1 && n <= 2048 )) ;;
+        *) return 1 ;;
+    esac
+}
+# A key already in the file, kept as it is: any of the three types pam_u2f
+# knows, options +presence, +verification and +pin, each once at most, in
+# that order (pamu2fcfg's own spelling).
+cred_ok() {
+    local c=$1 kh pk cose opts
+    [[ $c =~ ^[^,]*,[^,]*,[^,]*,[^,]*$ ]] || return 1
+    IFS=, read -r kh pk cose opts <<<"$c"
+    kh_ok "$kh" && pk_ok "$pk" "$cose" && [[ $opts =~ ^(\+presence)?(\+verification)?(\+pin)?$ ]]
+}
+
+# --- arguments ---
+[[ ${1:-} == u2f-v1 ]] || die 2 "the first argument must be u2f-v1"
+op=${2:-}
+case $op in
+    add) (( $# == 7 )) || die 2 "add takes: <account> <key handle> <public key> es256 +presence+pin" ;;
+    remove) (( $# == 4 )) || die 2 "remove takes: <account> <key handle>" ;;
+    *) die 2 "unknown operation" ;;
+esac
+account=$3 kh=$4
+(( EUID == 0 )) || die 3 "must run as root"
+
+# --- the account: a human one, the caller's own under pkexec ---
+[[ ${#account} -le 32 && $account =~ ^[a-z_][a-z0-9_-]*\$?$ ]] || die 4 "not an account name"
+pw=$(getent passwd -- "$account") || die 4 "no such account"
+IFS=: read -r _ _ uid _ <<<"$pw"
+uid_min=$(sed -n 's/^[[:space:]]*UID_MIN[[:space:]]\+//p' /etc/login.defs 2>/dev/null | head -1)
+uid_max=$(sed -n 's/^[[:space:]]*UID_MAX[[:space:]]\+//p' /etc/login.defs 2>/dev/null | head -1)
+[[ $uid_min =~ ^[0-9]+$ ]] || uid_min=1000
+[[ $uid_max =~ ^[0-9]+$ ]] || uid_max=60000
+[[ $uid =~ ^[0-9]+$ ]] && (( uid >= uid_min && uid <= uid_max )) || die 4 "not a person's account"
+if [[ -n ${PKEXEC_UID+x} ]]; then
+    [[ $PKEXEC_UID == "$uid" ]] || die 4 "only your own account's keys"
+fi
+
+# --- the new key ---
+kh_ok "$kh" || die 5 "the key handle is not 16 to 1023 bytes of standard base64"
+if [[ $op == add ]]; then
+    pk=$5 cose=$6 opts=$7
+    [[ $cose == es256 ]] || die 7 "only ES256 keys are added"
+    pk_ok "$pk" es256 || die 6 "the public key is not 64 bytes (x and y) of standard base64"
+    [[ $opts == +presence+pin ]] || die 8 "the options must be +presence+pin"
+fi
+
+# --- the folder: root's, nobody else may write it ---
+safe_dir() { # FILE: a real folder, root's, not writable by group or others
+    local t u g m
+    # %F last: "regular file" and "symbolic link" are two words.
+    read -r u g m t < <(stat -c '%u %g %a %F' -- "$1" 2>/dev/null) || return 1
+    [[ $t == directory && $u == 0 && $g == 0 ]] && (( (8#$m & 8#022) == 0 ))
+}
+safe_dir "$PARENT" || die 12 "$PARENT is missing or unsafe"
+safe_dir "$DIR" || die 12 "$DIR is missing or unsafe"
+
+# One change at a time: the read, the check and the write under one lock.
+exec 9<"$DIR"
+flock -w 10 9 || die 15 "another change is running"
+
+# --- the account's file, if any ---
+file=$DIR/$account
+creds=()
+if [[ -e $file || -L $file ]]; then
+    read -r u g m sz t < <(stat -c '%u %g %a %s %F' -- "$file") || die 13 "$file cannot be read"
+    [[ ($t == "regular file" || $t == "regular empty file") && $u == 0 ]] && (( (8#$m & 8#022) == 0 )) || die 13 "$file is not a root file only root writes"
+    (( sz <= MAX_FILE )) || die 13 "$file is too big"
+    line=$(head -c "$((MAX_FILE + 1))" -- "$file"; echo x) || die 13 "$file cannot be read"
+    line=${line%x}
+    line=${line%$'\n'}
+    if [[ -n $line ]]; then
+        [[ $line =~ ^[[:print:]]+$ ]] || die 13 "$file is not one line of printable text"
+        [[ $line == "$account:"* ]] || die 13 "$file is not this account's"
+        rest=${line#"$account:"}
+        IFS=: read -r -a creds <<<"$rest"
+        [[ ${#creds[@]} -ge 1 && $rest != *: && $rest != :* && $rest != *::* ]] || die 13 "$file is malformed"
+        for c in "${creds[@]}"; do cred_ok "$c" || die 13 "$file is malformed"; done
+        (( ${#creds[@]} <= MAX_KEYS )) || die 13 "$file has more than $MAX_KEYS keys"
+    fi
+fi
+
+# --- the change ---
+has_kh() { local c; for c in "${creds[@]}"; do [[ ${c%%,*} == "$1" ]] && return 0; done; return 1; }
+if [[ $op == add ]]; then
+    ! has_kh "$kh" || die 9 "that key is already there"
+    (( ${#creds[@]} < MAX_KEYS )) || die 10 "already $MAX_KEYS keys"
+    creds+=("$kh,$pk,$cose,$opts")
+else
+    has_kh "$kh" || die 11 "no such key"
+    kept=()
+    for c in "${creds[@]}"; do [[ ${c%%,*} == "$kh" ]] || kept+=("$c"); done
+    creds=("${kept[@]}")
+fi
+
+if (( ${#creds[@]} == 0 )); then
+    rm -f -- "$file" || die 14 "$file could not be removed"
+    sync -- "$DIR" || die 14 "$DIR could not be synced"
+    exit 0
+fi
+
+# --- the atomic write ---
+trap '' XFSZ
+tmp=""
+trap '[[ -n $tmp ]] && rm -f -- "$tmp"' EXIT
+tmp=$(mktemp --tmpdir="$DIR" .u2f-keys.XXXXXXXX) || die 14 "no temporary file in $DIR"
+new="$account:$(IFS=:; echo "${creds[*]}")"
+{ printf '%s\n' "$new" > "$tmp"; } 2>/dev/null || die 14 "$file could not be written"
+chown 0:0 -- "$tmp" && chmod 0644 -- "$tmp" || die 14 "$file could not be given its owner and mode"
+sync -- "$tmp" || die 14 "$file could not be synced"
+[[ $(head -c "$((MAX_FILE + 2))" -- "$tmp") == "$new" ]] || die 14 "$file was not written in full"
+mv -fT -- "$tmp" "$file" || die 14 "$file could not be replaced"
+tmp=""
+sync -- "$DIR" || die 14 "$DIR could not be synced"
+read -r u g m t < <(stat -c '%u %g %a %F' -- "$file") || die 14 "$file cannot be checked"
+[[ $t == "regular file" && $u == 0 && $g == 0 && $m == 644 ]] || die 14 "$file did not keep root:root 0644"
+exit 0

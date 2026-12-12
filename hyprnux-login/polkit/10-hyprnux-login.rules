@@ -1,0 +1,33 @@
+// hyprnux-login: restricts the greeter account to the power actions, and to
+// switching to a text console when the Login page allows it, on the local
+// session only. Every other action is refused. See docs/hyprnux-login.md,
+// "Security" (polkit).
+polkit.addRule(function(action, subject) {
+    if (subject.user != "hyprnux-greeter")
+        return polkit.Result.NOT_HANDLED;
+
+    const power = [
+        "org.freedesktop.login1.power-off",
+        "org.freedesktop.login1.power-off-multiple-sessions",
+        "org.freedesktop.login1.reboot",
+        "org.freedesktop.login1.reboot-multiple-sessions",
+        "org.freedesktop.login1.suspend",
+        "org.freedesktop.login1.suspend-multiple-sessions",
+    ];
+
+    if (power.indexOf(action.id) != -1 && subject.local)
+        return polkit.Result.YES;
+
+    // Ctrl+Alt+F<n>: render-config creates this file when login.json's
+    // security.textConsoles is true, and removes it otherwise.
+    if (action.id == "org.freedesktop.login1.chvt" && subject.local) {
+        try {
+            polkit.spawn(["/usr/bin/test", "-e", "/run/hyprnux-login/text-consoles"]);
+            return polkit.Result.YES;
+        } catch (error) {
+            return polkit.Result.NO;
+        }
+    }
+
+    return polkit.Result.NO;
+});

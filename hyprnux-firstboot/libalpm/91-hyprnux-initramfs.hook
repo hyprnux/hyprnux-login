@@ -1,0 +1,45 @@
+# 91-hyprnux-initramfs.hook: after Arch's dracut hook, bring the initramfs
+# images in step with the console file (/etc/vconsole.conf).
+#
+# Arch's 90-dracut-install.hook rebuilds the images of a kernel upgrade with
+# the keyboard it finds, and runs first (pacman runs the hooks of a transaction
+# in the order of their names). This one runs after it in the same transaction,
+# for the same triggers, and runs the command that compares every image with
+# the console file and rebuilds the ones that differ. The command does nothing
+# until the first boot is over, so it is harmless in pacstrap, in arch-chroot,
+# on the live ISO and on a machine whose wizard has not finished.
+#
+# The triggers are Arch's own, copied: a test compares them with the ones of the
+# dracut package. No NeedsTargets (the command looks at every image) and no
+# AbortOnFail (a PostTransaction hook cannot undo anything and must never hold
+# up an update). No lock around Arch's hook: it is the order that does the work.
+
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Operation = Remove
+Target = usr/lib/dracut/*
+Target = usr/lib/firmware/*
+Target = usr/src/*/dkms.conf
+Target = usr/lib/systemd/systemd
+Target = usr/bin/cryptsetup
+Target = usr/bin/lvm
+
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/lib/modules/*/vmlinuz
+Target = usr/lib/modules/*/pkgbase
+
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = dracut
+
+[Action]
+Description = Bringing the initramfs images in step with the console keyboard (Hyprnux)
+When = PostTransaction
+Exec = /usr/lib/hyprnux-firstboot/hyprnux-firstboot sync-initramfs

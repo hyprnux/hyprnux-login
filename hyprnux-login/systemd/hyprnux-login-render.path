@@ -1,0 +1,32 @@
+[Unit]
+Description=Watch hyprnux-login's login.json, avatars, accounts, desktop sessions and the system keyboard for changes
+# Pulled in by greetd.service (Wants=), not enabled on its own: see the
+# greetd.service.d drop-in. Its own directory watch works even before
+# login.json exists.
+
+[Path]
+PathChanged=/etc/hyprnux-login/login.json
+# Avatars (users.avatars) and the account list they are built from.
+PathChanged=/var/lib/AccountsService/icons
+PathChanged=/etc/passwd
+# The desktops the login screen may offer (sessions.allowChoice): installing
+# or removing one re-renders the list.
+PathChanged=/usr/share/wayland-sessions
+PathChanged=/usr/local/share/wayland-sessions
+# The system keyboard the login screen falls back to when login.json names
+# none (localectl, the first-boot wizard): a change re-renders the layout.
+PathChanged=/etc/X11/xorg.conf.d/00-keyboard.conf
+PathChanged=/etc/vconsole.conf
+# The Hyprnux picture shown when login.json names no background
+# (render-config's DEFAULT_BACKGROUND): an update of hyprnux-backgrounds
+# re-renders.
+PathChanged=/usr/share/backgrounds/hyprnux/default.jpg
+# The desktop's panorama, which the login screen's picture follows
+# (render-config's SHELL_DEFAULTS and SHELL_SYSTEM_CONFIG): an update of
+# hyprnux-shell or a change of its /etc tier re-renders.
+PathChanged=/usr/share/hyprnux/shell/config/default.json
+PathChanged=/etc/hyprnux-shell/config.json
+# The glass plugin's stack file and the Hyprland it is checked against
+# (render-config, decide_glass): an update of either re-renders.
+PathChanged=/usr/lib/hyprglass/stack
+PathChanged=/usr/include/hyprland/src/version.h

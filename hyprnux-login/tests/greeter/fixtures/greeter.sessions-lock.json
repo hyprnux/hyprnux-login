@@ -1,0 +1,67 @@
+{
+  "version": 1,
+  "edition": "community",
+  "users": {
+    "showList": true,
+    "rememberLast": true,
+    "uidMin": 1000,
+    "uidMax": 60000,
+    "avatars": {}
+  },
+  "keyboard": {
+    "layouts": [
+      {
+        "layout": "us",
+        "variant": ""
+      },
+      {
+        "layout": "fr",
+        "variant": ""
+      }
+    ],
+    "model": "",
+    "options": ""
+  },
+  "look": {
+    "theme": "dark",
+    "accentColor": null,
+    "background": {
+      "mode": "color",
+      "image": null,
+      "color": "#0F0F14"
+    },
+    "style": "lock"
+  },
+  "screen": {
+    "offAfter": 0
+  },
+  "sessions": [
+    {
+      "id": "kodi-gbm",
+      "name": "Kodi on GBM",
+      "argv": [
+        "/usr/bin/kodi-standalone",
+        "--windowing=gbm"
+      ],
+      "env": [
+        "XDG_SESSION_TYPE=wayland",
+        "XDG_SESSION_DESKTOP=kodi-gbm"
+      ],
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "id": "plasma",
+      "name": "Plasma (Wayland)",
+      "argv": [
+        "/usr/lib/plasma-dbus-run-session-if-needed",
+        "/usr/bin/startplasma-wayland"
+      ],
+      "env": [
+        "XDG_SESSION_TYPE=wayland",
+        "XDG_CURRENT_DESKTOP=KDE",
+        "XDG_SESSION_DESKTOP=plasma"
+      ],
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  ]
+}

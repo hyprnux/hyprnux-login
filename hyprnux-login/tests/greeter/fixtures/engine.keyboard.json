@@ -1,0 +1,46 @@
+{
+  "status": { "ok": true, "phase": "fresh", "user": null, "applied": [ "language" ] },
+  "catalog:layouts": {
+    "ok": true, "kind": "layouts",
+    "items": [ { "id": "fr", "name": "French" }, { "id": "us", "name": "English (US)" } ]
+  },
+  "catalog:variants": {
+    "ok": true, "kind": "variants", "layout": "us",
+    "items": [
+      { "id": "alt-intl", "name": "English (US, alt. intl.)" },
+      { "id": "altgr-intl", "name": "English (intl., with AltGr dead keys)" },
+      { "id": "chr", "name": "Cherokee" },
+      { "id": "colemak", "name": "English (Colemak)" },
+      { "id": "colemak_dh", "name": "English (Colemak-DH)" },
+      { "id": "colemak_dh_iso", "name": "English (Colemak-DH ISO)" },
+      { "id": "colemak_dh_ortho", "name": "English (Colemak-DH Ortholinear)" },
+      { "id": "colemak_dh_wide", "name": "English (Colemak-DH Wide)" },
+      { "id": "colemak_dh_wide_iso", "name": "English (Colemak-DH Wide ISO)" },
+      { "id": "dvorak", "name": "English (Dvorak)" },
+      { "id": "dvorak-alt-intl", "name": "English (Dvorak, alt. intl.)" },
+      { "id": "dvorak-classic", "name": "English (classic Dvorak)" },
+      { "id": "dvorak-intl", "name": "English (Dvorak, intl., with dead keys)" },
+      { "id": "dvorak-l", "name": "English (Dvorak, one-handed, left)" },
+      { "id": "dvorak-mac", "name": "English (Dvorak, Macintosh, ANSI)" },
+      { "id": "dvorak-mac-iso", "name": "English (Dvorak, Macintosh, ISO)" },
+      { "id": "dvorak-r", "name": "English (Dvorak, one-handed, right)" },
+      { "id": "dvp", "name": "English (programmer Dvorak)" },
+      { "id": "euro", "name": "English (US, euro on 5)" },
+      { "id": "haw", "name": "Hawaiian" },
+      { "id": "hbs", "name": "Serbo-Croatian (US)" },
+      { "id": "intl", "name": "English (US, intl., with dead keys)" },
+      { "id": "mac", "name": "English (Macintosh, ABC, ANSI)" },
+      { "id": "mac-iso", "name": "English (Macintosh, ABC, ISO)" },
+      { "id": "norman", "name": "English (Norman)" },
+      { "id": "olpc2", "name": "English (the divide/multiply toggle the layout)" },
+      { "id": "rus", "name": "Russian (US, phonetic)" },
+      { "id": "symbolic", "name": "English (US, Symbolic)" },
+      { "id": "workman", "name": "English (Workman)" },
+      { "id": "workman-intl", "name": "English (Workman, intl., with dead keys)" }
+    ]
+  },
+  "catalog:zones": {
+    "ok": true, "kind": "zones",
+    "items": [ { "id": "Europe/Paris" }, { "id": "UTC" } ]
+  }
+}

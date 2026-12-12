@@ -1,0 +1,2 @@
+singleton Appearance 1.0 Appearance.qml
+singleton I18n 1.0 I18n.qml

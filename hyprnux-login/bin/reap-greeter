@@ -1,0 +1,34 @@
+#!/bin/bash -p
+# hyprnux-login: reap-greeter — run as root by pam_exec, in
+# hyprnux-login (type=open_session, before the user's session
+# starts) and in hyprnux-login-greeter (type=close_session). Makes sure no
+# hyprnux-greeter process is left once a session opens or the greeter's own
+# session closes. See docs/hyprnux-login.md, "Security" (no process
+# survives the hand-off). Runs from pam_exec, so it must always exit 0 (a
+# nonzero exit here would fail the PAM stack); every command is guarded
+# accordingly, no -e. Started by clean-exec, so its environment is only
+# PATH=/usr/bin and LC_ALL=C (pam_exec's own holds what the greeter sent).
+set -uo pipefail
+PATH=/usr/bin
+export PATH
+
+log() { echo "[reap-greeter] $*"; }
+
+GREETER_USER=hyprnux-greeter
+
+/usr/bin/systemctl stop "user@$(/usr/bin/id -u "$GREETER_USER" 2>/dev/null).service" 2>/dev/null || true
+
+# A killed process can fork a child between our scan and the signal, so
+# sweep until a scan finds nothing left, capped to bound a runaway forker.
+tries=0
+while /usr/bin/pgrep -u "$GREETER_USER" >/dev/null 2>&1 && (( tries < 20 )); do
+    /usr/bin/pkill -KILL -u "$GREETER_USER" 2>/dev/null || true
+    tries=$(( tries + 1 ))
+done
+
+if /usr/bin/pgrep -u "$GREETER_USER" >/dev/null 2>&1; then
+    log "warning: a $GREETER_USER process survived $tries sweeps"
+else
+    log "no $GREETER_USER process remains"
+fi
+exit 0

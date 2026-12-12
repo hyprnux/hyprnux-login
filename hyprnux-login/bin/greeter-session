@@ -1,0 +1,322 @@
+#!/bin/bash
+# hyprnux-login: greeter-session — the launcher, run by greetd as the
+# `hyprnux-greeter` account (default_session.command in greetd.toml).
+# Starts the login Hyprland as a child, waits for the greeter UI to signal
+# readiness or exit, counts failures, and falls back to agreety after two
+# fast ones, or, on a machine armed for the first boot, gives up so the
+# console assistant takes over. See docs/hyprnux-login.md, "The launcher".
+#
+# No -e (unlike the repo's usual set -euo pipefail): failure is the normal
+# outcome of half the commands here (a timed-out wait, a crashed child,
+# agreety's own exit code), all handled explicitly below, never fatal.
+set -uo pipefail
+ulimit -c 0
+
+# The journal, not stdout: greetd wires the launcher's output to the VT, so an echo here would
+# print on tty1 (only on failure branches, but there). Console contract: the launcher writes
+# nothing to the VT, on stdout, on stderr or as a shell job-status line ("Segmentation fault"),
+# except the two messages written to /dev/tty1 below, which belong to the failure paths.
+# Every wait on a child that a signal may end carries its own 2>/dev/null: bash writes the job-status line when it reaps such a
+# child, and also at the next foreground command it runs if the child died earlier (in this launcher's order of commands that
+# window is a few milliseconds: not seen in 20 launches with a child that dies at once). One exec 2>/dev/null at the top is not
+# used: it would also redirect agreety's stderr, the text login's own.
+log()  { logger -t greeter-session -- "$*" 2>/dev/null || true; }
+
+RUN_DIR=/run/hyprnux-login
+STATE_DIR="$RUN_DIR/greeter"
+FAILURES_FILE="$STATE_DIR/failures"
+QS_STATUS_FILE="$STATE_DIR/qs-status"
+READY_FILE="$STATE_DIR/ready"
+LAUNCHED_AT_FILE="$STATE_DIR/launched-at"
+RELAUNCHES_FILE="$STATE_DIR/relaunches"
+ARMED_FALLBACK_FILE="$STATE_DIR/armed-fallback"
+# Exit 75 (the greeter asks to be started again, e.g. after the first-boot
+# wizard applied a keyboard): not a failure, at most this many per boot.
+RELAUNCH_MAX=5
+# Written after a failed attempt (a crash, a readiness timeout): every launch of the login Hyprland that follows, until the
+# next boot (the folder is in /run), tells it so (HYPRNUX_GREETER_NO_GLASS, which render-config's hyprland.lua reads) and
+# it starts without the glass plugin. A plugin that takes Hyprland down after the 60 s that count a failure would else be
+# started again, and fail again, for ever.
+NO_GLASS_FILE="$STATE_DIR/no-glass"
+# Written by the first-boot engine (root) while the machine has no account.
+FIRSTBOOT_ARMED=/run/hyprnux-firstboot/armed
+XDG_RUNTIME_BASE="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/hyprnux-login"
+
+hypr_pid=""
+relay() {
+    local sig="$1"
+    [[ -n "$hypr_pid" ]] && kill -s "$sig" "$hypr_pid" 2>/dev/null
+}
+trap 'relay TERM; wait "$hypr_pid" 2>/dev/null; exit 0' TERM INT HUP
+
+# read_count <file>: the number in <file>, 0 if absent or not a number.
+read_count() {
+    [[ -r "$1" ]] || { echo 0; return; }
+    local n
+    n=$(cat "$1" 2>/dev/null)
+    [[ "$n" =~ ^[0-9]+$ ]] && echo "$n" || echo 0
+}
+
+# write_count <file> <n>
+write_count() {
+    echo "$2" > "$1.tmp" && mv -f "$1.tmp" "$1"
+}
+
+read_failures()  { read_count "$FAILURES_FILE"; }
+write_failures() { write_count "$FAILURES_FILE" "$1"; }
+
+firstboot_armed() { [[ -f "$FIRSTBOOT_ARMED" && ! -L "$FIRSTBOOT_ARMED" ]]; }
+
+# The launcher's own marker, in its own folder (0700): present means yes, as for the armed fallback's.
+no_glass() { [[ -e "$NO_GLASS_FILE" ]]; }
+
+# After a failed attempt: the next ones go without the glass plugin. Said once in the journal; never fails. The braces
+# silence a folder that cannot be written (a failed redirection is reported before a 2>/dev/null after it applies).
+stop_glass() {
+    no_glass && return 0
+    { : > "$NO_GLASS_FILE"; } 2>/dev/null \
+        && log "the next launches start the login screen without the glass plugin (until the next boot)"
+    return 0
+}
+
+wait_for_ready_or_exit() {
+    # wait_for_ready_or_exit <path> <timeout-seconds>: like the old
+    # wait_for_file, inotify-based and re-arming with whatever of the
+    # deadline is left, but also raced against $hypr_pid at every wake so
+    # a child that exits before `ready` (exit 69 is always thrown at
+    # startup, before qs can render anything) is noticed at once instead
+    # of only after the full timeout. Sets $ready_seen and $hypr_exited;
+    # never both.
+    #
+    # Each `wait -n` is a foreground command that still waits on
+    # background jobs, so an external SIGTERM here still interrupts it
+    # and relays to Hyprland right away, same as before.
+    local path="$1" timeout="$2" dir deadline remaining pid done_id
+    ready_seen=false; hypr_exited=false
+    [[ -e "$path" ]] && { ready_seen=true; return; }
+    if ! command -v inotifywait >/dev/null 2>&1; then
+        sleep "$timeout" &
+        pid=$!
+        wait -n -p done_id "$pid" "$hypr_pid" 2>/dev/null
+        if [[ "$done_id" == "$hypr_pid" ]]; then
+            hypr_exited=true
+            kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+        else
+            [[ -e "$path" ]] && ready_seen=true
+        fi
+        return
+    fi
+    dir="$(dirname -- "$path")"
+    deadline=$(( $(date +%s) + timeout ))
+    while [[ ! -e "$path" ]]; do
+        remaining=$(( deadline - $(date +%s) ))
+        (( remaining <= 0 )) && break
+        inotifywait -q -t "$remaining" -e create,moved_to "$dir" >/dev/null 2>&1 &
+        pid=$!
+        wait -n -p done_id "$pid" "$hypr_pid" 2>/dev/null
+        if [[ "$done_id" == "$hypr_pid" ]]; then
+            hypr_exited=true
+            kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
+            return
+        fi
+    done
+    [[ -e "$path" ]] && ready_seen=true
+}
+
+wait_for_dri() {
+    local timeout=10 pid
+    ls /dev/dri/card* >/dev/null 2>&1 && return 0
+    if ! command -v inotifywait >/dev/null 2>&1; then
+        sleep "$timeout" & wait $!
+        return 0
+    fi
+    inotifywait -q -t "$timeout" -e create /dev/dri >/dev/null 2>&1 &
+    pid=$!
+    wait "$pid" 2>/dev/null
+    return 0
+}
+
+session_ended_notice() {
+    HYPRNUX_GREETER_NOTICE=""
+    if [[ -r "$LAUNCHED_AT_FILE" ]]; then
+        local at now
+        at=$(cat "$LAUNCHED_AT_FILE" 2>/dev/null)
+        now=$(date +%s)
+        if [[ "$at" =~ ^[0-9]+$ ]] && (( now - at < 10 )); then
+            HYPRNUX_GREETER_NOTICE="session-ended"
+        fi
+        rm -f "$LAUNCHED_AT_FILE"
+    fi
+    export HYPRNUX_GREETER_NOTICE
+}
+
+# On a machine armed for the first boot there is no account: a text login
+# would be a prompt nobody can answer. The launcher fails instead, every
+# time greetd starts it again while armed, so greetd's failure path starts
+# the console assistant. The marker tells this apart from two real fast
+# failures once the machine is no longer armed.
+armed_fallback() {
+    log "first-boot assistant armed and the graphical screen failed: no text login, giving up"
+    # The braces silence a tty1 that cannot be opened: a failed redirection
+    # is reported before a 2>/dev/null after it applies.
+    { echo "The graphical setup assistant failed." > /dev/tty1; } 2>/dev/null || true
+    : > "$ARMED_FALLBACK_FILE"
+    write_failures 2
+    exit 1
+}
+
+run_agreety_fallback() {
+    log "graphical login failed twice; falling back to agreety"
+    { echo "The graphical login screen failed. Text login:" > /dev/tty1; } 2>/dev/null || true
+    # <&0 is required: bash gives a backgrounded job /dev/null as stdin
+    # once job control is off (always true in a non-interactive script),
+    # so without it agreety never sees a name typed on the VT.
+    /usr/bin/agreety --cmd /usr/lib/hyprnux-login/start-hyprland-session <&0 &
+    local pid=$!
+    hypr_pid="$pid"
+    wait "$pid" 2>/dev/null
+    local code=$?
+    write_failures 0
+    exit "$code"
+}
+
+# The Login page's language (greeter.json `language`, already checked by
+# render-config): it goes first in LANGUAGE, which the greeter reads first.
+# Empty means the system's language.
+greeter_language() {
+    local lang
+    lang=$(jq -r 'if (.language | type) == "string" then .language else "" end' "$RUN_DIR/greeter.json" 2>/dev/null) || return 0
+    [[ ${#lang} -le 35 && "$lang" =~ ^[a-z]{2,3}([_-][A-Za-z0-9]{2,8})*$ ]] && echo "$lang"
+    return 0
+}
+
+start_hyprland() {
+    local language no_glass_env=""
+    language=$(greeter_language)
+    no_glass && no_glass_env=1
+    rm -rf "$XDG_RUNTIME_BASE"
+    mkdir -p "$XDG_RUNTIME_BASE"/{config,cache,state,data}
+    rm -f "$READY_FILE" "$QS_STATUS_FILE"
+
+    wait_for_dri
+
+    env -i \
+        HYPRNUX_GREETER=1 \
+        HYPRNUX_GREETER_CONFIG="$RUN_DIR/greeter.json" \
+        HYPRNUX_GREETER_READY="$READY_FILE" \
+        HYPRNUX_GREETER_STATE=/var/lib/hyprnux-login/state \
+        ${HYPRNUX_GREETER_NOTICE:+HYPRNUX_GREETER_NOTICE="$HYPRNUX_GREETER_NOTICE"} \
+        ${no_glass_env:+HYPRNUX_GREETER_NO_GLASS=1} \
+        GREETD_SOCK="${GREETD_SOCK:-}" \
+        XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" \
+        XDG_SESSION_ID="${XDG_SESSION_ID:-}" \
+        XDG_SEAT="${XDG_SEAT:-seat0}" \
+        XDG_VTNR="${XDG_VTNR:-1}" \
+        HOME="${HOME:-/var/lib/hyprnux-login}" \
+        USER="${USER:-hyprnux-greeter}" \
+        LOGNAME="${LOGNAME:-hyprnux-greeter}" \
+        SHELL="${SHELL:-/usr/bin/nologin}" \
+        PATH=/usr/bin \
+        LANG="${LANG:-}" LANGUAGE="${language:-${LANGUAGE:-}}" LC_ALL="${LC_ALL:-}" LC_MESSAGES="${LC_MESSAGES:-}" \
+        XDG_CONFIG_HOME="$XDG_RUNTIME_BASE/config" \
+        XDG_CACHE_HOME="$XDG_RUNTIME_BASE/cache" \
+        XDG_STATE_HOME="$XDG_RUNTIME_BASE/state" \
+        XDG_DATA_HOME="$XDG_RUNTIME_BASE/data" \
+        XDG_CONFIG_DIRS=/etc/xdg \
+        XDG_DATA_DIRS=/usr/local/share:/usr/share \
+        QS_DISABLE_CRASH_HANDLER=1 \
+        QS_DISABLE_FILE_WATCHER=1 \
+        QT_QPA_PLATFORM=wayland \
+        /usr/bin/Hyprland --config "$RUN_DIR/hyprland.lua" \
+        > >(logger -t hyprnux-login) 2>&1 &
+    hypr_pid=$!
+}
+
+main() {
+    mkdir -p "$STATE_DIR"
+    local failures
+    failures=$(read_failures)
+    session_ended_notice
+
+    # The first boot ended (the console assistant restarted greetd): the
+    # failures the armed fallback left are not the greeter's.
+    if [[ -e "$ARMED_FALLBACK_FILE" ]] && ! firstboot_armed; then
+        rm -f "$ARMED_FALLBACK_FILE"
+        write_failures 0
+        failures=0
+    fi
+
+    if (( failures >= 2 )); then
+        firstboot_armed && armed_fallback
+        run_agreety_fallback
+    fi
+
+    start_hyprland
+    local started_at
+    started_at=$(date +%s)
+
+    # The three outcomes below all fall through to the same code=0/69/else
+    # branching: a readiness timeout is exactly one more kind of failed
+    # attempt, and must "continue" the retry loop the same way any other
+    # failure does, not return control to greetd on its own (it used to
+    # `exit 1` here directly, which broke the retry loop after a single
+    # slow start).
+    local code
+    wait_for_ready_or_exit "$READY_FILE" 30
+    if [[ "$hypr_exited" == "true" ]]; then
+        # Hyprland (and so qs) already exited, before ever signalling
+        # ready -- read its real status now instead of waiting out the
+        # rest of the 30s (contract, "Exit codes of `qs`": exit 69 is a
+        # fast-path signal thrown at startup, not a timeout).
+        wait "$hypr_pid" 2>/dev/null
+        code=$(cat "$QS_STATUS_FILE" 2>/dev/null)
+        [[ "$code" =~ ^[0-9]+$ ]] || code=1
+    elif [[ "$ready_seen" == "true" ]]; then
+        wait "$hypr_pid" 2>/dev/null
+        code=$(cat "$QS_STATUS_FILE" 2>/dev/null)
+        [[ "$code" =~ ^[0-9]+$ ]] || code=1
+    else
+        relay TERM
+        ( sleep 5; relay KILL ) &
+        local killer=$!
+        wait "$hypr_pid" 2>/dev/null
+        kill "$killer" 2>/dev/null
+        code=1
+        log "greeter never signalled ready within 30s"
+    fi
+
+    local now elapsed
+    now=$(date +%s); elapsed=$(( now - started_at ))
+
+    case "$code" in
+        0)
+            write_failures 0
+            date +%s > "$LAUNCHED_AT_FILE.tmp" && mv -f "$LAUNCHED_AT_FILE.tmp" "$LAUNCHED_AT_FILE"
+            exit 0
+            ;;
+        69)
+            write_failures 2
+            log "greeter requested the agreety fallback"
+            exec "$0"
+            ;;
+        75)
+            local relaunches
+            relaunches=$(read_count "$RELAUNCHES_FILE")
+            if (( relaunches < RELAUNCH_MAX )); then
+                write_count "$RELAUNCHES_FILE" $(( relaunches + 1 ))
+                log "greeter asked to be started again (#$(( relaunches + 1 )))"
+                exec "$0"
+            fi
+            log "greeter asked to be started again past $RELAUNCH_MAX times this boot: a failure"
+            ;&
+        *)
+            if (( elapsed < 60 )); then failures=$(( failures + 1 )); else failures=1; fi
+            write_failures "$failures"
+            log "greeter exited $code (failure #$failures)"
+            stop_glass
+            exec "$0"
+            ;;
+    esac
+}
+
+main
