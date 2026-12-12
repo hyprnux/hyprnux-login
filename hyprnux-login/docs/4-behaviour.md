@@ -47,7 +47,7 @@ Other refusals:
 
 | Message | Meaning |
 |---------|---------|
-| Your password has expired. An administrator can set a new one in Settings › Users. If you are the only administrator, start from the installation image. | The password must be changed. The login screen cannot change it: another administrator sets a new one in Settings › Users, or the only administrator follows [Forgotten password](../../../../docs/recovery.md) from the installation image. |
+| Your password has expired. An administrator can set a new one in Settings › Users. If you are the only administrator, start from the installation image. | The password must be changed. The login screen cannot change it: another administrator sets a new one in Settings › Users, or the only administrator starts from the installation image. |
 | This account has expired. | The account's end date has passed. |
 | This account can't log in here. | The system refuses this account on the login screen, for example `root`. |
 | Login failed | Any other failure. |
@@ -71,7 +71,7 @@ The page shows the reason under **Right now**. Signing in by typing your passwor
 
 The keyring keeps the passwords your apps save. By default, signing in by typing your password opens it with that same password, so no app asks for it. Signing in with a finger types no password, so it does not open the keyring.
 
-To keep it closed, turn off **Open the keyring when I sign in** in Settings › Security › Passwords › Keyring. The Passwords page is in the sidebar only while **Advanced settings** is on; with it off, searching for "keyring" finds the switch. The choice applies at your next sign-in, and it is yours alone: each account has its own. With it off, the keyring stays closed and the first app that needs it opens a window, the first time to choose a password, then after each startup to enter it. Changing your password while you have no keyring yet creates one, protected by the new password, even with the switch off: the window then asks for that password instead of a new one (see [User accounts](../../../../docs/user-accounts.md)).
+To keep it closed, turn off **Open the keyring when I sign in** in Settings › Security › Passwords › Keyring. The Passwords page is in the sidebar only while **Advanced settings** is on; with it off, searching for "keyring" finds the switch. The choice applies at your next sign-in, and it is yours alone: each account has its own. With it off, the keyring stays closed and the first app that needs it opens a window, the first time to choose a password, then after each startup to enter it. Changing your password while you have no keyring yet creates one, protected by the new password, even with the switch off: the window then asks for that password instead of a new one.
 
 Turning it back on opens the keyring at the next sign-in only if the keyring's password is the same as your account password.
 
@@ -100,11 +100,11 @@ The rule for setting a password differs:
 | Pro | The same in Settings. The optional `hyprnux-pambase` package adds no empty passwords and 8 characters minimum for every password set on the system. |
 | Enterprise | As Pro. With `hyprnux-pambase`, the rule also applies to `root`. |
 
-See [Editions](../../../../docs/editions.md).
+Editions differ only in how a password is set, as the table shows.
 
 ## If you forgot the password
 
-The login screen cannot reset it. See [Recovering a forgotten password](../../../../docs/recovery.md).
+The login screen cannot reset it. Another administrator sets a new password in Settings, or the only administrator starts from the installation image.
 
 ## What it does not do yet
 

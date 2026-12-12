@@ -33,7 +33,7 @@ With several screens, the login card shows on every screen unless the setting **
 ## What it does not do
 
 - It never reads anything from a user's home folder. The look is the same for every account.
-- It cannot change a password, create an account or reset a forgotten password. See [Recovering a forgotten password](../../../../docs/recovery.md).
+- It cannot change a password, create an account or reset a forgotten password. Another administrator sets a new password in Settings, or the only administrator starts from the installation image.
 - A face, a fingerprint or a security key sign in only the accounts the administrator chose, and the password always works too.
 - It does not open a text console unless the administrator turned on **Allow text consoles**.
 
