@@ -111,6 +111,9 @@ Scope {
 
         property bool _reported: false
 
+        /** A frame of the window with the card in it has started (latched): the next one proves it was handed to the render thread. */
+        property bool _started: false
+
         // Mapped only where the card shows: an unmapped window takes no keyboard.
         visible: root.showsCard
         screen: root.modelData
@@ -135,8 +138,9 @@ Scope {
         // The hand-off to the session: the whole screen, card and backdrop, goes to the splash's colour before the session starts.
         Blackout { level: root.context.blackout }
 
-        // The window's own frame signal (the item's QQuickWindow, not the
-        // QsWindow wrapper, which has none): no guess-timer for "the card is up".
+        // The window's own frames, read on the main thread (the item's QQuickWindow, not the QsWindow wrapper, which has
+        // none): no guess-timer for "the card is up", and no connection to a signal of the render thread. The first frame
+        // the window starts with the card in it asks for the next one, which proves the first was handed to the render thread.
         Connections {
             target: _card.Window.window
             ignoreUnknownSignals: true
@@ -145,9 +149,20 @@ Scope {
             function onVisibleChanged() {
                 if (_card.Window.window && _card.Window.window.visible) Qt.callLater(_card.takeFocus);
             }
+        }
 
-            function onFrameSwapped() {
+        Connections {
+            target: _card.Window.window
+            enabled: !_window._reported
+            ignoreUnknownSignals: true
+
+            function onAfterAnimating() {
                 if (_window._reported || !_window.backingWindowVisible || _card.width <= 0 || _card.height <= 0) return;
+                if (!_window._started) {
+                    _window._started = true;
+                    if (_card.Window.window) _card.Window.window.update();
+                    return;
+                }
                 _window._reported = true;
                 _card.arrive();
                 root.context.markReady();
