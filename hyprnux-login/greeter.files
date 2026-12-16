@@ -95,6 +95,7 @@ services/config/AppearanceCascade.qml
 services/config/JsonCascade.qml
 services/config/JsonLayer.qml
 services/config/cascade.mjs
+services/glass/GlassLevel.mjs
 services/hyprland/ActiveWindow.mjs
 services/hyprland/Hyprctl.mjs
 services/hyprland/PracticeView.mjs
